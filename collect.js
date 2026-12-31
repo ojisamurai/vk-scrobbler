@@ -71,26 +71,42 @@ function gitCommitPush(message, cwd) {
     console.error('[git] status error:', (status.stderr || '').trim());
     return 'error';
   }
-  if (!status.stdout.trim()) return 'nothing';
+  const dirty = Boolean(status.stdout.trim());
+  if (dirty) {
+    const add = run(['add', '-A']);
+    if (add.status !== 0) {
+      console.error('[git] add error:', (add.stderr || '').trim());
+      return 'error';
+    }
+    const commit = run(['commit', '-m', message]);
+    if (commit.status !== 0) {
+      console.error('[git] commit error:', (commit.stderr || commit.stdout || '').trim());
+      return 'error';
+    }
+  }
 
-  const add = run(['add', '-A']);
-  if (add.status !== 0) {
-    console.error('[git] add error:', (add.stderr || '').trim());
-    return 'error';
+  // Если коммитить нечего, но есть незапушенные коммиты (например, прошлый push не прошёл) — всё равно пробуем push.
+  const ahead = run(['rev-list', '--count', '@{u}..HEAD']);
+  const aheadCount = ahead.status === 0 ? Number(ahead.stdout.trim()) || 0 : -1;
+  if (!dirty && aheadCount === 0) return 'nothing';
+
+  // Сразу push; если отклонён (удалённый репозиторий ушёл вперёд — чужой коммит/гонка), делаем
+  // pull --rebase --autostash и повторяем (до 3 попыток).
+  let lastErr = '';
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    const push = run(['push']);
+    if (push.status === 0) return 'pushed';
+    lastErr = (push.stderr || push.stdout || '').trim();
+    if (attempt < 3) {
+      const pull = run(['pull', '--rebase', '--autostash']);
+      if (pull.status !== 0) {
+        console.error('[git] pull --rebase error:', (pull.stderr || pull.stdout || '').trim());
+        return 'error';
+      }
+    }
   }
-  const commit = run(['commit', '-m', message]);
-  if (commit.status !== 0) {
-    console.error('[git] commit error:', (commit.stderr || commit.stdout || '').trim());
-    return 'error';
-  }
-  // На случай, если в удалённом репозитории что-то изменилось (например, ручной коммит)
-  run(['pull', '--rebase', '--autostash']);
-  const push = run(['push']);
-  if (push.status !== 0) {
-    console.error('[git] push error:', (push.stderr || push.stdout || '').trim());
-    return 'error';
-  }
-  return 'pushed';
+  console.error('[git] push error:', lastErr);
+  return 'error';
 }
 
 /**
