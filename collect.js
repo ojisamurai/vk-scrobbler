@@ -22,6 +22,9 @@
  *
  *    Раз в commit-every секунд (и в одиночном режиме) обновляет docs/data/status.json и
  *    docs/data/history.json — данные для статической страницы docs/index.html (GitHub Pages).
+ *    Раз в live-every секунд (по умолчанию 10) кладёт компактные «живые» данные в ветку
+ *    `live` (один коммит, force-push) — страница видит «сейчас играет» и новые треки
+ *    почти сразу, не дожидаясь 5-минутного коммита БД. `--live-every 0` отключает.
  *
  *    Флаг --relay (для GitHub Actions): в самом начале ставит в очередь следующий запуск
  *    этого же workflow через GitHub API (workflow_dispatch, токен GITHUB_TOKEN с правом
@@ -173,6 +176,50 @@ async function relayNextRun() {
   }
 }
 
+/**
+ * Обновляет ветку `live` одним коммитом (force-push): в ней только status.json
+ * с «живыми» данными (что играет сейчас + последние 20 скробблов). Так страница
+ * видит изменения через ~10 секунд, не дожидаясь 5-минутного коммита БД.
+ * Работает только в git-репозитории с настроенным origin.
+ */
+function updateLiveBranch(payload, cwd) {
+  const run = (args, input) =>
+    spawnSync('git', args, { cwd, encoding: 'utf8', input, timeout: 20000 });
+  const json = JSON.stringify(payload);
+  const blob = run(['hash-object', '-w', '--stdin'], json);
+  if (blob.status !== 0) {
+    return { ok: false, error: (blob.stderr || blob.stdout || 'hash-object').trim() };
+  }
+  const blobSha = blob.stdout.trim();
+  const tree = run(['mktree'], `100644 blob ${blobSha}\tstatus.json\n`);
+  if (tree.status !== 0) {
+    return { ok: false, error: (tree.stderr || tree.stdout || 'mktree').trim() };
+  }
+  const treeSha = tree.stdout.trim();
+  const env = {
+    ...process.env,
+    GIT_AUTHOR_NAME: 'vk-scrobbler-bot',
+    GIT_AUTHOR_EMAIL: 'vk-scrobbler-bot@users.noreply.github.com',
+    GIT_COMMITTER_NAME: 'vk-scrobbler-bot',
+    GIT_COMMITTER_EMAIL: 'vk-scrobbler-bot@users.noreply.github.com',
+  };
+  const commit = spawnSync('git', ['commit-tree', treeSha, '-m', 'live'], {
+    cwd,
+    encoding: 'utf8',
+    timeout: 20000,
+    env,
+  });
+  if (commit.status !== 0) {
+    return { ok: false, error: (commit.stderr || commit.stdout || 'commit-tree').trim() };
+  }
+  const commitSha = commit.stdout.trim();
+  const push = run(['push', '-f', '--quiet', 'origin', `${commitSha}:refs/heads/live`]);
+  if (push.status !== 0) {
+    return { ok: false, error: (push.stderr || push.stdout || 'push').trim() };
+  }
+  return { ok: true, sha: commitSha };
+}
+
 // ────────────────────────── режим 1: один цикл ──────────────────────────
 
 async function runOnce() {
@@ -242,10 +289,16 @@ async function runLoop() {
     45,
     Number(arg('stale-sec', Math.max(45, intervalSec * 3))) || Math.max(45, intervalSec * 3)
   );
+  const liveEverySec = Math.max(
+    0,
+    Number(arg('live-every', process.env.LIVE_EVERY || 10)) || 0
+  );
   const deadline = Date.now() + maxMinutes * 60 * 1000;
   const relay = hasFlag('relay');
   let relayDone = !relay;
   let lastRelayAttempt = 0;
+  let lastLiveAt = 0;
+  let lastLiveLogAt = 0;
 
   const tryRelay = async () => {
     if (relayDone) return;
@@ -268,8 +321,8 @@ async function runLoop() {
 
   console.log(
     `[loop] старт: user=${user}, interval=${intervalSec}с, max=${maxMinutes} мин, ` +
-      `stale=${loopStaleSec}с, commit-every=${commitEverySec}с, heartbeat=${heartbeatHours}ч, ` +
-      `relay=${relay ? 'да' : 'нет'}, db=${dbPath}`
+      `stale=${loopStaleSec}с, commit-every=${commitEverySec}с, live-every=${liveEverySec}с, ` +
+      `heartbeat=${heartbeatHours}ч, relay=${relay ? 'да' : 'нет'}, db=${dbPath}`
   );
 
   // Сразу ставим в очередь следующий запуск (он будет ждать в concurrency-группе).
@@ -312,8 +365,30 @@ async function runLoop() {
           console.error('[web] не удалось обновить docs/data:', err && err.message ? err.message : err);
         }
       }
+      const liveDue = liveEverySec > 0 && now - lastLiveAt >= liveEverySec * 1000;
+      let livePayload = null;
+      if (liveDue) {
+        try {
+          livePayload = webExport.buildLivePayload(db, user, { now, action: result.action });
+        } catch (err) {
+          console.error('[live] не удалось собрать данные:', err && err.message ? err.message : err);
+        }
+      }
       db.close();
       db = null;
+
+      if (liveDue && livePayload) {
+        lastLiveAt = now;
+        const liveRes = updateLiveBranch(livePayload, __dirname);
+        if (liveRes.ok) {
+          if (iteration <= 2 || Date.now() - lastLiveLogAt > 120000) {
+            lastLiveLogAt = Date.now();
+            console.log(`[live] ветка live обновлена (${liveRes.sha.slice(0, 7)})`);
+          }
+        } else {
+          console.error('[live] не удалось обновить ветку live:', liveRes.error);
+        }
+      }
 
       if (commitDue) {
         lastCommitAt = now;

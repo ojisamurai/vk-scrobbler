@@ -644,7 +644,7 @@
   </div>
 
   <footer class="foot">
-    <span>Проверка VK каждые 5 секунд на GitHub Actions · страница обновляется раз в ~5 минут</span>
+    <span>Проверка VK каждые 5 секунд на GitHub Actions · «сейчас играет» обновляется каждые ~10 секунд</span>
     <span><a href="https://github.com/ojisamurai/vk-scrobbler" target="_blank" rel="noopener">Исходники и Actions</a></span>
   </footer>
 </div>
@@ -659,21 +659,27 @@
 
 const RAW_BASE = 'https://raw.githubusercontent.com/ojisamurai/vk-scrobbler/main/docs/data/';
 const LOCAL_BASE = './data/';
+const LIVE_URL = 'https://raw.githubusercontent.com/ojisamurai/vk-scrobbler/live/status.json';
 const REFRESH_MS = 60000;
+const LIVE_REFRESH_MS = 5000;
 const STALE_WARN_MS = 20 * 60 * 1000;
 const HISTORY_LIMIT = 300;
 
 const state = {
   status: null,
   history: null,
+  live: null,
+  liveRaw: '',
   error: null,
   loading: true,
   query: '',
   artist: null,
   lastLoadAt: 0,
+  lastLiveAt: 0,
 };
 
 let inFlight = false;
+let liveInFlight = false;
 
 function $(id) { return document.getElementById(id); }
 
@@ -810,13 +816,95 @@ async function fetchOne(name) {
   return ok[0];
 }
 
+// «Живые» данные из ветки live (обновляются коллектором каждые ~10 секунд):
+// что играет сейчас + последние 20 скробблов. Если ветка недоступна или её данные
+// старше основных (docs/data/*.json), страница автоматически показывает основные.
+async function fetchLive() {
+  const opts = { cache: 'no-store' };
+  if (typeof AbortSignal !== 'undefined' && AbortSignal.timeout) opts.signal = AbortSignal.timeout(8000);
+  const res = await fetch(LIVE_URL + '?t=' + Date.now(), opts);
+  if (!res.ok) throw new Error('HTTP ' + res.status);
+  const data = await res.json();
+  if (!data || typeof data !== 'object') throw new Error('пустой ответ');
+  return data;
+}
+
+async function loadLive(opts) {
+  if (liveInFlight) return;
+  liveInFlight = true;
+  try {
+    const data = await fetchLive();
+    const raw = JSON.stringify(data);
+    const changed = raw !== state.liveRaw;
+    state.live = data;
+    state.liveRaw = raw;
+    state.lastLiveAt = Date.now();
+    if (changed || (opts && opts.force)) render();
+  } catch (err) {
+    // Тихо: остаются основные данные (обновляются вместе с коммитом БД, раз в ~5 минут).
+  } finally {
+    liveInFlight = false;
+  }
+}
+
+function liveIsFresher() {
+  if (!state.live) return false;
+  if (!state.status) return true;
+  return (Number(state.live.generatedAt) || 0) >= (Number(state.status.generatedAt) || 0);
+}
+
+function currentView() {
+  const baseStatus = state.status;
+  const baseHistory = state.history;
+  const live = state.live;
+  const fromLive = liveIsFresher();
+
+  let status = baseStatus;
+  if (fromLive) {
+    status = Object.assign({}, baseStatus || {}, {
+      version: live.version || 2,
+      user: live.user || (baseStatus && baseStatus.user),
+      generatedAt: Number(live.generatedAt) || 0,
+      updatedAt: live.updatedAt,
+      playing: live.playing || null,
+      lastAction: live.lastAction,
+      totalScrobbles: Number.isFinite(live.totalScrobbles) ? live.totalScrobbles : (baseStatus && baseStatus.totalScrobbles),
+    });
+  }
+
+  let history = baseHistory;
+  if (baseHistory || (live && Array.isArray(live.recent))) {
+    const map = new Map();
+    const baseList = baseHistory && Array.isArray(baseHistory.scrobbles) ? baseHistory.scrobbles : [];
+    for (const it of baseList) map.set(it.id, it);
+    const liveList = live && Array.isArray(live.recent) ? live.recent : [];
+    for (const it of liveList) map.set(it.id, Object.assign({}, map.get(it.id) || {}, it));
+    const merged = Array.from(map.values())
+      .sort((a, b) => (Number(b.startedAt) || 0) - (Number(a.startedAt) || 0) || (Number(b.id) || 0) - (Number(a.id) || 0))
+      .slice(0, HISTORY_LIMIT);
+    const baseGen = Number(baseHistory && baseHistory.generatedAt) || 0;
+    const liveGen = fromLive ? Number(live.generatedAt) || 0 : 0;
+    history = Object.assign({}, baseHistory || {}, {
+      user: (baseHistory && baseHistory.user) || (live && live.user),
+      generatedAt: Math.max(baseGen, liveGen),
+      totalScrobbles: fromLive && Number.isFinite(live.totalScrobbles)
+        ? live.totalScrobbles
+        : (baseHistory && baseHistory.totalScrobbles),
+      scrobbles: merged,
+    });
+  }
+
+  return { status, history };
+}
+
 async function load(opts) {
   if (inFlight) return;
   inFlight = true;
   const manual = opts && opts.manual;
   const btn = $('refreshBtn');
   if (manual) btn.classList.add('spinning');
-  if (!state.status) setConn('load', 'загрузка…');
+  if (!state.status && !state.live) setConn('load', 'загрузка…');
+  loadLive({ force: true });
   try {
     const [status, history] = await Promise.all([fetchOne('status.json'), fetchOne('history.json')]);
     state.status = status;
@@ -839,60 +927,60 @@ function setConn(kind, text) {
   $('updatedAgo').textContent = text;
 }
 
-function renderHeader() {
-  const s = state.status;
-  const h = state.history;
+function connText(gen) {
+  const age = Date.now() - gen;
+  if (age > STALE_WARN_MS) return ['warn', 'обновлено ' + timeAgo(gen) + ' · возможно, устарело'];
+  return ['ok', 'обновлено ' + timeAgo(gen)];
+}
+
+function renderHeader(view) {
+  const s = view.status;
+  const h = view.history;
   const user = (s && s.user) || (h && h.user);
   if (user) $('userName').textContent = '@' + user;
 
+  // Если «живые» данные приходят, ошибка обновления основной выгрузки не мешает.
+  const err = state.error && !liveIsFresher() ? state.error : null;
   const bar = $('errorBar');
-  if (state.error) {
+  if (err) {
     $('errorText').textContent = (s || h)
-      ? 'Не удалось обновить данные (' + state.error + '). Показаны последние загруженные.'
-      : 'Не удалось загрузить данные: ' + state.error + '.';
+      ? 'Не удалось обновить данные (' + err + '). Показаны последние загруженные.'
+      : 'Не удалось загрузить данные: ' + err + '.';
     bar.classList.remove('hidden');
   } else {
     bar.classList.add('hidden');
   }
 
   if (!s) {
-    if (state.error) setConn('err', 'нет данных');
+    if (err) setConn('err', 'нет данных');
     return;
   }
   const gen = Number(s.generatedAt) || 0;
-  const age = Date.now() - gen;
-  if (age > STALE_WARN_MS) {
-    setConn('warn', 'обновлено ' + timeAgo(gen) + ' · возможно, устарело');
-  } else {
-    setConn('ok', 'обновлено ' + timeAgo(gen));
-  }
+  const c = connText(gen);
+  setConn(c[0], c[1]);
 }
 
 function tickHeader() {
-  const s = state.status;
+  const s = currentView().status;
   if (!s) return;
-  const gen = Number(s.generatedAt) || 0;
-  const age = Date.now() - gen;
-  if (age > STALE_WARN_MS) {
-    setConn('warn', 'обновлено ' + timeAgo(gen) + ' · возможно, устарело');
-  } else {
-    setConn('ok', 'обновлено ' + timeAgo(gen));
-  }
+  const c = connText(Number(s.generatedAt) || 0);
+  setConn(c[0], c[1]);
 }
 
 // ────────────────────────── сейчас играет ──────────────────────────
 
-function renderNow() {
+function renderNow(view) {
   const el = $('nowCard');
-  const s = state.status;
+  const s = view.status;
+  const failed = state.error && !liveIsFresher();
   if (!s) {
     el.classList.add('is-idle');
     el.innerHTML =
       '<div class="cover noimg"><span class="cover-note">♪</span></div>' +
       '<div class="now-body">' +
-        '<div class="eyebrow">' + (state.error ? 'Нет связи' : 'Сейчас играет') + '</div>' +
-        '<h2 class="now-title">' + (state.error ? 'Не удалось загрузить данные' : 'Загрузка…') + '</h2>' +
-        '<div class="now-meta">' + (state.error ? 'Проверьте подключение и попробуйте ещё раз.' : 'Загружаем статус из облака…') + '</div>' +
+        '<div class="eyebrow">' + (failed ? 'Нет связи' : 'Сейчас играет') + '</div>' +
+        '<h2 class="now-title">' + (failed ? 'Не удалось загрузить данные' : 'Загрузка…') + '</h2>' +
+        '<div class="now-meta">' + (failed ? 'Проверьте подключение и попробуйте ещё раз.' : 'Загружаем статус из облака…') + '</div>' +
       '</div>';
     return;
   }
@@ -936,25 +1024,27 @@ function renderNow() {
 
 // ────────────────────────── статистика ──────────────────────────
 
-function renderStats() {
-  const h = state.history;
-  const s = state.status;
+function renderStats(view) {
+  const h = view.history;
   if (!h) return;
   const total = Number(h.totalScrobbles) || 0;
+  const shown = h.scrobbles ? h.scrobbles.length : 0;
   $('statTotal').textContent = fmtNum(total);
-  $('statTotalSub').textContent = total > (h.scrobbles ? h.scrobbles.length : 0)
-    ? 'в базе · здесь последние ' + (h.scrobbles ? h.scrobbles.length : 0)
+  $('statTotalSub').textContent = total > shown
+    ? 'в базе · здесь последние ' + shown
     : 'всего в базе';
-  $('statTime').textContent = fmtListen(h.totalListenMs);
-  $('statArtists').textContent = fmtNum(h.artistsCount || (h.topArtists ? h.topArtists.length : 0));
+  $('statTime').textContent = h.totalListenMs === undefined || h.totalListenMs === null ? '—' : fmtListen(h.totalListenMs);
+  $('statArtists').textContent = h.artistsCount === undefined || h.artistsCount === null
+    ? '—'
+    : fmtNum(h.artistsCount || (h.topArtists ? h.topArtists.length : 0));
   $('statSince').textContent = h.firstStartedAt ? fmtDateShort(h.firstStartedAt) : '—';
 }
 
 // ────────────────────────── топ исполнителей ──────────────────────────
 
-function renderTopArtists() {
+function renderTopArtists(view) {
   const el = $('topArtists');
-  const h = state.history;
+  const h = (view || currentView()).history;
   if (!h) { el.innerHTML = '<div class="ta-empty">Загрузка…</div>'; return; }
   const all = (h.topArtists || []).slice(0, 12);
   $('topArtistsMeta').textContent = (h.artistsCount || all.length) ? 'всего ' + fmtNum(h.artistsCount || all.length) : '';
@@ -977,11 +1067,11 @@ function renderTopArtists() {
 
 // ────────────────────────── история ──────────────────────────
 
-function renderHistory() {
+function renderHistory(view) {
   const listEl = $('historyList');
   const metaEl = $('historyMeta');
   const resetBtn = $('filterReset');
-  const h = state.history;
+  const h = (view || currentView()).history;
 
   if (!h) {
     metaEl.textContent = '';
@@ -1025,7 +1115,7 @@ function renderHistory() {
   }
 
   if (!items.length) {
-    listEl.innerHTML = '<div class="empty">' + (all.length ? 'Ничего не найдено. Попробуй изменить запрос или сбросить фильтр.' : 'Пока нет ни одного скроббла. Включи музыку в VK — трек появится здесь в течение ~5 минут.') + '</div>';
+    listEl.innerHTML = '<div class="empty">' + (all.length ? 'Ничего не найдено. Попробуй изменить запрос или сбросить фильтр.' : 'Пока нет ни одного скроббла. Включи музыку в VK — трек появится здесь в течение ~10 секунд.') + '</div>';
     return;
   }
 
@@ -1072,11 +1162,12 @@ function rowHtml(it) {
 // ────────────────────────── общий рендер ──────────────────────────
 
 function render() {
-  renderHeader();
-  renderNow();
-  renderStats();
-  renderTopArtists();
-  renderHistory();
+  const view = currentView();
+  renderHeader(view);
+  renderNow(view);
+  renderStats(view);
+  renderTopArtists(view);
+  renderHistory(view);
 }
 
 function tickElapsed() {
@@ -1112,8 +1203,8 @@ document.addEventListener('click', (e) => {
   }
 });
 
-$('refreshBtn').addEventListener('click', () => load({ manual: true }));
-$('retryBtn').addEventListener('click', () => load({ manual: true }));
+$('refreshBtn').addEventListener('click', () => { load({ manual: true }); loadLive({ force: true }); });
+$('retryBtn').addEventListener('click', () => { load({ manual: true }); loadLive({ force: true }); });
 
 $('filterReset').addEventListener('click', () => {
   state.artist = null;
@@ -1132,13 +1223,17 @@ $('searchInput').addEventListener('input', (e) => {
 });
 
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden && Date.now() - state.lastLoadAt > REFRESH_MS) load();
+  if (document.hidden) return;
+  if (Date.now() - state.lastLiveAt > LIVE_REFRESH_MS) loadLive();
+  if (Date.now() - state.lastLoadAt > REFRESH_MS) load();
 });
 
 // ────────────────────────── старт ──────────────────────────
 
 render();
+loadLive({ force: true });
 load();
+setInterval(() => { if (!document.hidden) loadLive(); }, LIVE_REFRESH_MS);
 setInterval(() => { if (!document.hidden) load(); }, REFRESH_MS);
 setInterval(tickElapsed, 1000);
 setInterval(() => { if (!document.hidden) tickHeader(); }, 15000);

@@ -10,7 +10,9 @@
 #   - как только длинный job завершается, ожидающий job стартует сразу же
 #     и снова работает ~5.5 часов. Получается непрерывная цепочка без cron.
 #   - каждые commit-every секунд collect.js коммитит и пушит data/scrobbles.db
-#     обратно в репозиторий (и раз в сутки обновляет data/heartbeat.txt).
+#     обратно в репозиторий (и раз в сутки обновляет data/heartbeat.txt);
+#   - каждые 10 секунд collect.js обновляет ветку `live` (один коммит через
+#     force-push, только status.json) — страница видит «сейчас играет» почти сразу.
 #
 # Нужен ПУБЛИЧНЫЙ репозиторий (в публичных Actions бесплатны без лимита минут).
 #
@@ -90,5 +92,6 @@ jobs:
             --max-minutes "${IN_MAX_MINUTES:-330}" \
             --stale-sec "${IN_STALE_SEC:-45}" \
             --commit-every "${IN_COMMIT_EVERY:-300}" \
+            --live-every 10 \
             --heartbeat-hours 24 \
             --relay
