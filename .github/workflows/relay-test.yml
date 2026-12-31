@@ -1,0 +1,20 @@
+name: relay-test
+
+on:
+  workflow_dispatch:
+
+permissions:
+  actions: write
+
+jobs:
+  relay:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger ping via GITHUB_TOKEN
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "token permissions test"
+          gh workflow run ping.yml --repo "${{ github.repository }}" --ref main
+          sleep 5
+          gh run list --repo "${{ github.repository }}" --limit 5
