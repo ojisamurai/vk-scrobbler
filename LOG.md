@@ -231,6 +231,36 @@
    правок репозитория — временный клон в `%TEMP%\opencode\clean-repo` (или Desktop-папка
    после остановки сервера).
 
+### 31.12.2026 — цепочка запусков без cron (self-relay через GitHub API)
+
+1. Проблема: после создания репозитория и ~40 минут работы schedule-запуски (`cron */5 * * * *`)
+   так и не появились (`gh run list --event schedule` пуст), хотя workflow в состоянии `active`
+   и GitHub Actions работали. Проверка также показала, что cron GitHub на новом репозитории
+   может задерживаться/не срабатывать, а на стыке 5.5-часовых job'ов это даёт разрыв.
+2. Решение: job сам ставит в очередь следующий запуск `collect.yml` через
+   `POST /repos/{owner}/{repo}/actions/workflows/collect.yml/dispatches` (`collect.js --relay`).
+   - В `collect.yml` добавлены `permissions: actions: write` и `env: GITHUB_TOKEN: ${{ github.token }}`
+     (по умолчанию `GITHUB_TOKEN` в env шага не попадает — первая попытка упала с
+     «нет GITHUB_REPOSITORY/GITHUB_TOKEN», это исправлено коммитом `ad883a0`).
+   - `--relay` делает попытку в начале loop, затем раз в минуту, если не удалось, и ещё раз
+     перед выходом; токен нужен только для постановки запуска (ref `main`, inputs не передаются —
+     dispatched-запуск идёт с production-дефолтами 5 с / 330 мин / commit_every 300).
+   - Поставленный запуск попадает в ту же concurrency-группу `vk-music-collector-main` и ждёт
+     (`pending`), пока работает текущий job; как только тот завершается — стартует сразу и сам
+     ставит следующий. Cron `*/5 * * * *` оставлен запасным триггером (если цепочка оборвётся).
+3. Проверка: временными workflow `ping-schedule-test` и `relay-test` подтверждено, что
+   `GITHUB_TOKEN` с `actions: write` может запускать workflow (`gh workflow run` из шага
+   сработал). Временные файлы затем удалены (коммит `c2756d1`).
+   - Тестовый запуск `53000737105` (`interval=5, max_minutes=2, commit_every=0, test=true`):
+     в логе `[relay] следующий запуск поставлен в очередь (workflow dispatch, ref=main)`,
+     24 итерации за 2 минуты; в списке запусков появился `pending` `53000765720`
+     (headSha `ad883a0`, group main) — он ждёт окончания production-запуска `52995659384`
+     (стартовал 16:01:54Z, живёт до ~21:31Z) и продолжит цепочку.
+   - ВАЖНО: любой ручной запуск с `test=true` тоже ставит в очередь production-запуск
+     (inputs при relay не передаются) — это нормально, он просто ждёт в основной очереди.
+4. Коммиты в `main`: `c2756d1` (self-relay + удаление тестовых workflow), `ad883a0`
+   (GITHUB_TOKEN в env шага collect). Документация обновлена этим разделом и README.
+
 ---
 
 ## Технические факты и решения
@@ -332,16 +362,23 @@ scrobble_artists(scrobble_id FK, artist_id FK, position, PK(scrobble_id, artist_
 - Для `collect.js`: `VK_USER`/`COLLECT_USER`, `STALE_SEC` (660), `DB_PATH`; также аргументы
   `--user`, `--stale-sec`, `--db`.
   Режим `--loop`: `--interval` (15 с, минимум 5), `--max-minutes` (330), `--stale-sec` (по умолчанию
-  `max(45, 3×interval)`), `--commit-every` (0), `--heartbeat-hours` (24). В loop-режиме
-  скрипт сам коммитит и пушит изменения в git.
+  `max(45, 3×interval)`), `--commit-every` (0), `--heartbeat-hours` (24), `--relay` (ставить
+  следующий запуск workflow через GitHub API; нужны `GITHUB_REPOSITORY` и `GITHUB_TOKEN`
+  с правом `actions: write`). В loop-режиме скрипт сам коммитит и пушит изменения в git.
 
 ### GitHub-репозиторий и деплой
 
 - Репозиторий: https://github.com/ojisamurai/vk-scrobbler (публичный, SHA-1, ветка `main`).
 - Старый SHA-256 репозиторий: `ojisamurai/vk-scrobbler-old` (приватный, можно удалить).
-- Workflow: `.github/workflows/collect.yml` — cron `*/5 * * * *`, `workflow_dispatch`
-  (inputs: interval=5, max_minutes=330, stale_sec=45, commit_every=300, test=false),
-  concurrency-группа `vk-music-collector-main` (тест — `-test`), Node 24.
+- Workflow: `.github/workflows/collect.yml` — cron `*/5 * * * *` (запасной триггер),
+  `workflow_dispatch` (inputs: interval=5, max_minutes=330, stale_sec=45, commit_every=300,
+  test=false), concurrency-группа `vk-music-collector-main` (тест — `-test`), Node 24,
+  `permissions: contents: write, actions: write`.
+- Цепочка запусков: `collect.js --loop ... --relay` в начале job'а через GitHub API
+  (`POST .../actions/workflows/collect.yml/dispatches`, `GITHUB_TOKEN`) ставит в очередь
+  следующий запуск; тот ждёт в concurrency-группе `main` (`pending`) и стартует сразу после
+  завершения текущего 5.5-часового job'а. Cron не обязателен; если relay не удался, попытки
+  повторяются раз в минуту и перед выходом.
 - Раннер GitHub успешно тянет VK (капчи нет); проверено на 15 с и 5 с.
 - Проблема на ПК: в `hosts` `api.github.com → 217.60.179.6` (не отвечает). Для `gh`
   использовался временный локальный CONNECT-прокси `127.0.0.1:8899` (`gh-proxy.cjs` в
