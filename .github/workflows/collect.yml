@@ -1,4 +1,4 @@
-name: collect
+﻿name: collect
 
 # Бесплатный «почти 24/7» сбор без карты и без ПК:
 #   - один job живёт до ~5.5 часов (лимит GitHub — 6 часов) и внутри цикла
@@ -23,7 +23,7 @@ on:
       interval:
         description: "Интервал опроса VK, сек (минимум 5)"
         required: false
-        default: "15"
+        default: "5"
       max_minutes:
         description: "Сколько минут работать (лимит GitHub — 6 ч)"
         required: false
@@ -31,7 +31,7 @@ on:
       stale_sec:
         description: "Порог устаревания сессии, сек"
         required: false
-        default: "90"
+        default: "45"
       commit_every:
         description: "Как часто коммитить БД, сек (0 — не коммитить)"
         required: false
@@ -78,8 +78,8 @@ jobs:
         run: |
           node collect.js --loop \
             --user med0week \
-            --interval "${IN_INTERVAL:-15}" \
+            --interval "${IN_INTERVAL:-5}" \
             --max-minutes "${IN_MAX_MINUTES:-330}" \
-            --stale-sec "${IN_STALE_SEC:-90}" \
+            --stale-sec "${IN_STALE_SEC:-45}" \
             --commit-every "${IN_COMMIT_EVERY:-300}" \
             --heartbeat-hours 24
