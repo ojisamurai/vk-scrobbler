@@ -2,26 +2,51 @@ name: collect
 
 # Бесплатный «почти 24/7» сбор без карты и без ПК:
 #   - один job живёт до ~5.5 часов (лимит GitHub — 6 часов) и внутри цикла
-#     опрашивает VK каждые 15 секунд (collect.js --loop);
+#     опрашивает VK каждые INTERVAL секунд (collect.js --loop);
 #   - пока он работает, запуски по расписанию (каждые 5 минут) ждут в очереди
 #     concurrency-группы; остаётся только последний из них;
 #   - как только длинный job завершается, этот ожидающий job стартует сразу же
 #     и снова работает ~5.5 часов. Получается непрерывная цепочка.
-#   - каждые 5 минут collect.js коммитит и пушит data/scrobbles.db обратно в репозиторий.
-#     Это же не даёт GitHub отключить расписание после 60 дней «простоя» репозитория.
+#   - каждые commit-every секунд collect.js коммитит и пушит data/scrobbles.db
+#     обратно в репозиторий (и раз в сутки обновляет data/heartbeat.txt).
 #
 # Нужен ПУБЛИЧНЫЙ репозиторий (в публичных Actions бесплатны без лимита минут).
+#
+# Ручной запуск с параметрами (например, тест частоты 5 секунд на 2 минуты):
+#   gh workflow run collect.yml -f interval=5 -f max_minutes=2 -f commit_every=0 -F test=true
 
 on:
   schedule:
     - cron: "*/5 * * * *"
   workflow_dispatch:
+    inputs:
+      interval:
+        description: "Интервал опроса VK, сек (минимум 5)"
+        required: false
+        default: "15"
+      max_minutes:
+        description: "Сколько минут работать (лимит GitHub — 6 ч)"
+        required: false
+        default: "330"
+      stale_sec:
+        description: "Порог устаревания сессии, сек"
+        required: false
+        default: "90"
+      commit_every:
+        description: "Как часто коммитить БД, сек (0 — не коммитить)"
+        required: false
+        default: "300"
+      test:
+        description: "Тестовый прогон: отдельная очередь, не мешает основному"
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: write
 
 concurrency:
-  group: vk-music-collector
+  group: vk-music-collector-${{ inputs.test && 'test' || 'main' }}
   cancel-in-progress: false
 
 jobs:
@@ -44,12 +69,17 @@ jobs:
           git config user.name "vk-scrobbler-bot"
           git config user.email "vk-scrobbler-bot@users.noreply.github.com"
 
-      - name: Collect every 15 seconds (~5.5 hours, commit every 5 minutes)
-        run: >
-          node collect.js --loop
-          --user med0week
-          --interval 15
-          --max-minutes 330
-          --stale-sec 90
-          --commit-every 300
-          --heartbeat-hours 24
+      - name: Collect VK status in a loop (commit to repo every commit_every sec)
+        env:
+          IN_INTERVAL: ${{ inputs.interval }}
+          IN_MAX_MINUTES: ${{ inputs.max_minutes }}
+          IN_STALE_SEC: ${{ inputs.stale_sec }}
+          IN_COMMIT_EVERY: ${{ inputs.commit_every }}
+        run: |
+          node collect.js --loop \
+            --user med0week \
+            --interval "${IN_INTERVAL:-15}" \
+            --max-minutes "${IN_MAX_MINUTES:-330}" \
+            --stale-sec "${IN_STALE_SEC:-90}" \
+            --commit-every "${IN_COMMIT_EVERY:-300}" \
+            --heartbeat-hours 24
