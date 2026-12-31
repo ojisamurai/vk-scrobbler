@@ -20,6 +20,12 @@
  *    обновляет data/heartbeat.txt, чтобы коммит был даже при тишине.
  *    В workflow с concurrency-группой следующий такой job стартует сразу после предыдущего.
  *
+ *    Флаг --relay (для GitHub Actions): в самом начале ставит в очередь следующий запуск
+ *    этого же workflow через GitHub API (workflow_dispatch, токен GITHUB_TOKEN с правом
+ *    actions: write). Не зависит от cron GitHub (он часто задерживается/не срабатывает):
+ *    пока этот job работает, следующий ждёт в concurrency-группе и стартует сразу после
+ *    завершения текущего. Если поставить не удалось — повторяет попытку раз в минуту.
+ *
  * Переменные окружения: VK_USER (или COLLECT_USER), STALE_SEC, DB_PATH.
  */
 
@@ -111,6 +117,42 @@ function heartbeatIfDue(hours, cwd) {
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+/**
+ * Ставит в очередь следующий запуск workflow (workflow_dispatch) через GitHub API.
+ * Работает только в GitHub Actions (нужны GITHUB_REPOSITORY и GITHUB_TOKEN с actions: write).
+ * Возвращает { ok, status, ref?, error? }.
+ */
+async function relayNextRun() {
+  const repo = process.env.GITHUB_REPOSITORY;
+  const token = process.env.GITHUB_TOKEN;
+  if (!repo || !token) {
+    return { ok: false, status: 0, error: 'нет GITHUB_REPOSITORY/GITHUB_TOKEN (запуск не в GitHub Actions)' };
+  }
+  const workflow = process.env.RELAY_WORKFLOW || 'collect.yml';
+  const ref = process.env.RELAY_REF || process.env.GITHUB_REF_NAME || 'main';
+  try {
+    const res = await fetch(
+      `https://api.github.com/repos/${repo}/actions/workflows/${encodeURIComponent(workflow)}/dispatches`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          Accept: 'application/vnd.github+json',
+          'X-GitHub-Api-Version': '2022-11-28',
+          'Content-Type': 'application/json',
+          'User-Agent': 'vk-scrobbler-collector',
+        },
+        body: JSON.stringify({ ref }),
+      }
+    );
+    if (res.status === 204) return { ok: true, status: 204, ref };
+    const text = await res.text().catch(() => '');
+    return { ok: false, status: res.status, error: text.slice(0, 300) };
+  } catch (err) {
+    return { ok: false, status: 0, error: err && err.message ? err.message : String(err) };
+  }
+}
+
 // ────────────────────────── режим 1: один цикл ──────────────────────────
 
 async function runOnce() {
@@ -176,6 +218,21 @@ async function runLoop() {
     Number(arg('stale-sec', Math.max(45, intervalSec * 3))) || Math.max(45, intervalSec * 3)
   );
   const deadline = Date.now() + maxMinutes * 60 * 1000;
+  const relay = hasFlag('relay');
+  let relayDone = !relay;
+  let lastRelayAttempt = 0;
+
+  const tryRelay = async () => {
+    if (relayDone) return;
+    lastRelayAttempt = Date.now();
+    const res = await relayNextRun();
+    if (res.ok) {
+      relayDone = true;
+      console.log(`[relay] следующий запуск поставлен в очередь (workflow dispatch, ref=${res.ref})`);
+    } else {
+      console.error(`[relay] не удалось поставить следующий запуск: ${res.error || 'HTTP ' + res.status}`);
+    }
+  };
 
   let stopping = false;
   const stop = () => {
@@ -186,8 +243,12 @@ async function runLoop() {
 
   console.log(
     `[loop] старт: user=${user}, interval=${intervalSec}с, max=${maxMinutes} мин, ` +
-      `stale=${loopStaleSec}с, commit-every=${commitEverySec}с, heartbeat=${heartbeatHours}ч, db=${dbPath}`
+      `stale=${loopStaleSec}с, commit-every=${commitEverySec}с, heartbeat=${heartbeatHours}ч, ` +
+      `relay=${relay ? 'да' : 'нет'}, db=${dbPath}`
   );
+
+  // Сразу ставим в очередь следующий запуск (он будет ждать в concurrency-группе).
+  await tryRelay();
 
   let iteration = 0;
   let lastCommitAt = 0;
@@ -255,12 +316,20 @@ async function runLoop() {
       }
     }
 
+    // Если следующий запуск ещё не поставлен — пробуем раз в минуту.
+    if (!relayDone && Date.now() - lastRelayAttempt >= 60000) {
+      await tryRelay();
+    }
+
     const elapsed = Date.now() - started;
     const remaining = deadline - Date.now();
     if (stopping || remaining <= 0) break;
     const wait = Math.min(Math.max(0, intervalSec * 1000 - elapsed), remaining);
     if (wait > 0) await sleep(wait);
   }
+
+  // Последняя попытка перед выходом.
+  await tryRelay();
 
   console.log(`[loop] завершено: итераций ${iteration}`);
 }

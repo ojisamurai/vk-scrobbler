@@ -3,10 +3,12 @@
 # Бесплатный «почти 24/7» сбор без карты и без ПК:
 #   - один job живёт до ~5.5 часов (лимит GitHub — 6 часов) и внутри цикла
 #     опрашивает VK каждые INTERVAL секунд (collect.js --loop);
-#   - пока он работает, запуски по расписанию (каждые 5 минут) ждут в очереди
-#     concurrency-группы; остаётся только последний из них;
-#   - как только длинный job завершается, этот ожидающий job стартует сразу же
-#     и снова работает ~5.5 часов. Получается непрерывная цепочка.
+#   - в начале работы job сам ставит в очередь следующий запуск workflow через
+#     GitHub API (collect.js --relay, токен GITHUB_TOKEN с правом actions: write);
+#     тот ждёт в concurrency-группе и стартует сразу после завершения текущего;
+#   - расписание (cron каждые 5 минут) — запасной триггер на случай обрыва цепочки;
+#   - как только длинный job завершается, ожидающий job стартует сразу же
+#     и снова работает ~5.5 часов. Получается непрерывная цепочка без cron.
 #   - каждые commit-every секунд collect.js коммитит и пушит data/scrobbles.db
 #     обратно в репозиторий (и раз в сутки обновляет data/heartbeat.txt).
 #
@@ -44,6 +46,7 @@ on:
 
 permissions:
   contents: write
+  actions: write
 
 concurrency:
   group: vk-music-collector-${{ inputs.test && 'test' || 'main' }}
@@ -82,4 +85,5 @@ jobs:
             --max-minutes "${IN_MAX_MINUTES:-330}" \
             --stale-sec "${IN_STALE_SEC:-45}" \
             --commit-every "${IN_COMMIT_EVERY:-300}" \
-            --heartbeat-hours 24
+            --heartbeat-hours 24 \
+            --relay
