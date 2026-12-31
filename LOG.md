@@ -163,6 +163,74 @@
   IP раннеров GitHub — проверим на первом запуске; если GitHub отключит расписание после
   60 дней, его включают кнопкой (или пушем от пользователя/PAT).
 
+### 31.12.2026 — деплой на GitHub Actions и переход на шаг 5 секунд
+
+1. Вход в GitHub:
+   - `gh` установлен пользователем (2.108.0, `C:\Program Files\GitHub CLI\gh.exe`), но первый
+     `gh auth login` не сохранился: в `C:\Windows\System32\drivers\etc\hosts` есть запись
+     `217.60.179.6 api.github.com` (и другие домены), а этот IP не отвечает — `gh` не мог
+     достучаться до API (`dial tcp 217.60.179.6:443 ... timeout`). При этом `github.com`
+     и git по HTTPS работают, а API отвечает по реальным IP (140.82.121.6 и др.).
+   - Обход: временный локальный CONNECT-прокси `%TEMP%\opencode\gh-proxy.cjs` на
+     `127.0.0.1:8899` (для `api.github.com` подключается к `140.82.121.6`); `gh` запускался
+     с `HTTPS_PROXY=http://127.0.0.1:8899`. Пользователь подтвердил код устройства —
+     вход выполнен под аккаунтом **ojisamurai** (токен расширен scope `workflow`).
+   - `gh auth setup-git` прописал credential helper в глобальный git config.
+   - ВАЖНО: запись `api.github.com` в hosts осталась; обычные `gh`-команды с этого ПК без
+     прокси/исправления hosts снова упрутся в таймаут (нужны права администратора, чтобы
+     поправить hosts, либо запускать `gh` с `HTTPS_PROXY=http://127.0.0.1:8899`, пока
+     прокси-скрипт запущен).
+2. Репозиторий: **https://github.com/ojisamurai/vk-scrobbler** (публичный, ветка `main`).
+   - Исходный репозиторий, созданный пользователем, оказался с SHA-256 объектами: `git push`
+     падал с `fatal: the receiving end does not support this repository's hash algorithm`,
+     а `actions/checkout@v4` на раннере — с `fatal: mismatched algorithms: client sha1;
+     server sha256`. Проверено: репозиторий, созданный через `gh repo create`, получает
+     SHA-1 (как и локальный `git init`).
+   - Решение: старый репозиторий переименован в `ojisamurai/vk-scrobbler-old` и сделан
+     приватным (его можно удалить вручную в Settings → Danger Zone — у токена нет scope
+     `delete_repo`); новый публичный `vk-scrobbler` создан через `gh repo create`
+     (SHA-1). Локальный `vk-scrobbler/.git` переинициализирован под SHA-1, `origin` —
+     новый репозиторий.
+   - Начальный коммит `7c14a63` содержит код и снимок SQLite (`VACUUM INTO` из живой
+     локальной базы, 11 скробблов: ATL, OG Buda/Toxi$, chaucey666, Скриптонит, DMX,
+     ДЕТИ RAVE, Mario Judah, Max Deluxe, LOBODA, Sit Boom/pyrokinesis, System Of A Down).
+     Файл `data/scrobbles.db` добавлен в индекс через `git hash-object` + `git update-index`,
+     т.к. рабочую копию базы держит открытой локальный сервер (PID 5984 на 8787).
+3. Workflow `.github/workflows/collect.yml`:
+   - cron `*/5 * * * *` + `workflow_dispatch` с inputs: `interval` (5), `max_minutes` (330),
+     `stale_sec` (45), `commit_every` (300), `test` (boolean — отдельная concurrency-группа
+     `vk-music-collector-test`, основная — `vk-music-collector-main`).
+   - Node.js 24, `permissions: contents: write`, `timeout-minutes: 350`.
+   - Шаг запускает `node collect.js --loop --user med0week --interval ... --max-minutes ...
+     --stale-sec ... --commit-every ... --heartbeat-hours 24` (подстановка через env
+     `IN_*` и `${VAR:-default}` в bash).
+4. Запуски на GitHub:
+   - `52994740064` (15:55:37Z, первый production, 15 с): Checkout/Node/git — успешно,
+     коллектор поймал **PHARAOH — Смарт [vk.com/reuploadunder]** (`status_audio`), коммит
+     `a5df28c` ушёл в репозиторий вместе с `data/heartbeat.txt`. Вывод: VK с раннеров GitHub
+     доступен, капчи нет.
+   - Тест частоты `52995092054` (`interval=5, max_minutes=2, commit_every=0, test=true`):
+     **24 итерации за 2 минуты, 0 ошибок**, опрос примерно раз в 5 с (сам запрос 0,8–2,3 с).
+     Пойманы смены треков: Fitz and The Tantrums — HandClap → Sit Boom & pyrokinesis —
+     Вредные привычки → FKA twigs feat. Central Cee — Measure of a Man (исполнители
+     разбиты: `Sit Boom | pyrokinesis`, `FKA twigs | Central Cee`).
+   - Первый production-запуск остановлен (`gh run cancel`), workflow переведён на
+     `interval=5`, `stale_sec=45` (коммит `1fd9f31`), новый production-запуск
+     `52995659384` стартовал в 16:01:54Z. Первый коммит `3877621` (16:02:06Z):
+     FKA twigs feat. Central Cee — Measure of a Man (restarted после отмены старого job'а).
+   - На момент записи schedule-запуски ещё не появлялись в списке (GitHub может задерживать
+     cron; проверить позже: `gh run list --repo ojisamurai/vk-scrobbler --event schedule`).
+5. Решение по частоте: **5 секунд** — минимальный интервал в коде (`Math.max(5, ...)`).
+   Ниже 5 с не пробовали сознательно: страница VK ~950 КБ, на 5 с это ~11 МБ/мин
+   (~3,7 ГБ за 5.5-часовой job), на 3 с — почти вдвое больше; выше риск капчи/лимитов VK.
+6. Документация: README дополнен ссылкой на репозиторий, режимом 5 с и ручным запуском
+   с inputs.
+7. Локальный сервер на 8787 (PID 5984, запущен пользователем в 20:07:32) продолжает
+   работать со своей локальной базой; рабочая копия на Рабочем столе не синхронизирована
+   с облачными коммитами (файл `data/scrobbles.db` занят сервером). Рабочая ветка для
+   правок репозитория — временный клон в `%TEMP%\opencode\clean-repo` (или Desktop-папка
+   после остановки сервера).
+
 ---
 
 ## Технические факты и решения
@@ -263,9 +331,23 @@ scrobble_artists(scrobble_id FK, artist_id FK, position, PK(scrobble_id, artist_
 - `NO_OPEN=1` — не открывать браузер при старте сервера
 - Для `collect.js`: `VK_USER`/`COLLECT_USER`, `STALE_SEC` (660), `DB_PATH`; также аргументы
   `--user`, `--stale-sec`, `--db`.
-  Режим `--loop`: `--interval` (15 с), `--max-minutes` (330), `--stale-sec` (по умолчанию
+  Режим `--loop`: `--interval` (15 с, минимум 5), `--max-minutes` (330), `--stale-sec` (по умолчанию
   `max(45, 3×interval)`), `--commit-every` (0), `--heartbeat-hours` (24). В loop-режиме
   скрипт сам коммитит и пушит изменения в git.
+
+### GitHub-репозиторий и деплой
+
+- Репозиторий: https://github.com/ojisamurai/vk-scrobbler (публичный, SHA-1, ветка `main`).
+- Старый SHA-256 репозиторий: `ojisamurai/vk-scrobbler-old` (приватный, можно удалить).
+- Workflow: `.github/workflows/collect.yml` — cron `*/5 * * * *`, `workflow_dispatch`
+  (inputs: interval=5, max_minutes=330, stale_sec=45, commit_every=300, test=false),
+  concurrency-группа `vk-music-collector-main` (тест — `-test`), Node 24.
+- Раннер GitHub успешно тянет VK (капчи нет); проверено на 15 с и 5 с.
+- Проблема на ПК: в `hosts` `api.github.com → 217.60.179.6` (не отвечает). Для `gh`
+  использовался временный локальный CONNECT-прокси `127.0.0.1:8899` (`gh-proxy.cjs` в
+  `%TEMP%\opencode`), `HTTPS_PROXY=http://127.0.0.1:8899`. Git по HTTPS работает напрямую.
+- `data/scrobbles.db` в репозитории обновляется ботом (коммиты `scrobble: ...` каждые
+  5 минут); локальная папка на Рабочем столе — отдельная копия со своим сервером.
 
 ### Структура проекта
 

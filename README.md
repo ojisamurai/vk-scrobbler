@@ -3,6 +3,11 @@
 Страница-скроблер, которая следит за статусом профиля VK, ведёт историю прослушиваний
 и сохраняет треки в базу SQLite.
 
+**Облачная версия (24/7 без ПК):** https://github.com/ojisamurai/vk-scrobbler
+— GitHub Actions опрашивает VK каждые 5 секунд и коммитит `data/scrobbles.db` в репозиторий
+(готовый базовый URL для подключения внешнего интерфейса: `https://raw.githubusercontent.com/ojisamurai/vk-scrobbler/main/data/scrobbles.db`,
+но это бинарный SQLite, страницу к нему нужно прикручивать отдельно).
+
 ## Запуск
 
 1. Запустите `start.bat` (нужен установленный Node.js 22.5+; проверено на v26).
@@ -77,20 +82,34 @@ SQLite через встроенный модуль Node.js `node:sqlite` (вн�
 node collect.js --user med0week --stale-sec 660
 ```
 
-Длинный цикл с проверкой каждые 15 секунд (для GitHub Actions):
+Длинный цикл с проверкой каждые 5 секунд (рабочий режим GitHub Actions):
 
 ```bash
-node collect.js --loop --user med0week --interval 15 --max-minutes 330 \
-  --stale-sec 90 --commit-every 300 --heartbeat-hours 24
+node collect.js --loop --user med0week --interval 5 --max-minutes 330 \
+  --stale-sec 45 --commit-every 300 --heartbeat-hours 24
 ```
 
 `--loop` крутится внутри одного job'а до `max-minutes` (лимит GitHub — 6 часов), каждые
-15 секунд опрашивает VK и пишет в SQLite, раз в `commit-every` секунд коммитит и пушит
+5 секунд опрашивает VK и пишет в SQLite, раз в `commit-every` секунд коммитит и пушит
 базу в репозиторий, а раз в `--heartbeat-hours` обновляет `data/heartbeat.txt`, чтобы
-коммиты были даже в тишине. Готовый workflow лежит в `.github/workflows/collect.yml`:
-cron `*/5 * * * *` + `concurrency`-группа, поэтому пока один длинный job работает,
-следующий ждёт в очереди и стартует сразу после его завершения — получается непрерывная
-цепочка с шагом 15 секунд. Нужен публичный репозиторий.
+коммиты были даже в тишине. Минимальный интервал в коде — 5 секунд (меньше не стоит:
+страница VK ~950 КБ, на 5 с это ~11 МБ/мин, на 3 с — почти вдвое больше и выше риск
+капчи). Готовый workflow лежит в `.github/workflows/collect.yml`: cron `*/5 * * * *` +
+`concurrency`-группа, поэтому пока один длинный job работает, следующий ждёт в очереди
+и стартует сразу после его завершения — получается непрерывная цепочка. Нужен публичный
+репозиторий.
+
+Ручной запуск с параметрами (например, тест 5 секунд на 2 минуты в отдельной очереди,
+без коммитов):
+
+```bash
+gh workflow run collect.yml --repo ojisamurai/vk-scrobbler -f interval=5 \
+  -f max_minutes=2 -f commit_every=0 -F test=true
+```
+
+Доступные inputs: `interval` (по умолчанию 5), `max_minutes` (330), `stale_sec` (45),
+`commit_every` (300), `test` (boolean — отдельная concurrency-группа, чтобы не мешать
+основному длинному job'у).
 
 Важно: `.gitignore` исключает `data/*.db-wal`, `data/*.db-shm`, `data/*.db-journal`.
 После закрытия соединения SQLite сам сводит WAL в `scrobbles.db`, поэтому в репозиторий
