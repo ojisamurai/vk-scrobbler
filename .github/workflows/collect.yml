@@ -74,6 +74,7 @@ jobs:
 
       - name: Collect VK status in a loop (commit to repo every commit_every sec)
         env:
+          GITHUB_TOKEN: ${{ github.token }}
           IN_INTERVAL: ${{ inputs.interval }}
           IN_MAX_MINUTES: ${{ inputs.max_minutes }}
           IN_STALE_SEC: ${{ inputs.stale_sec }}
