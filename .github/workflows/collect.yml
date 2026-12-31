@@ -60,6 +60,10 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
         with:
+          # Важно: именно ветка main (последний коммит на момент старта job'а), а не SHA,
+          # зафиксированный при постановке в очередь. Иначе отложенный запуск взял бы старую
+          # data/scrobbles.db и конфликтовал бы при push с коммитами предыдущего job'а.
+          ref: main
           fetch-depth: 0
 
       - name: Setup Node.js
