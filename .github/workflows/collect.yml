@@ -11,8 +11,10 @@
 #     и снова работает ~5.5 часов. Получается непрерывная цепочка без cron.
 #   - каждые commit-every секунд collect.js коммитит и пушит data/scrobbles.db
 #     обратно в репозиторий (и раз в сутки обновляет data/heartbeat.txt);
-#   - каждые 10 секунд collect.js обновляет ветку `live` (один коммит через
-#     force-push, только status.json) — страница видит «сейчас играет» почти сразу.
+#   - каждые 10 секунд collect.js обновляет одну из веток «живого кольца»
+#     live-00 … live-35 (один коммит через force-push, только status.json;
+#     ветка = номер 10-секундной корзины времени mod 36) — страница видит
+#     «сейчас играет» через ~10–20 секунд; в тестовых запусках отключено.
 #
 # Нужен ПУБЛИЧНЫЙ репозиторий (в публичных Actions бесплатны без лимита минут).
 #
@@ -85,6 +87,7 @@ jobs:
           IN_MAX_MINUTES: ${{ inputs.max_minutes }}
           IN_STALE_SEC: ${{ inputs.stale_sec }}
           IN_COMMIT_EVERY: ${{ inputs.commit_every }}
+          IN_LIVE_EVERY: ${{ inputs.test && '0' || '10' }}
         run: |
           node collect.js --loop \
             --user med0week \
@@ -92,6 +95,6 @@ jobs:
             --max-minutes "${IN_MAX_MINUTES:-330}" \
             --stale-sec "${IN_STALE_SEC:-45}" \
             --commit-every "${IN_COMMIT_EVERY:-300}" \
-            --live-every 10 \
+            --live-every "${IN_LIVE_EVERY:-10}" \
             --heartbeat-hours 24 \
             --relay

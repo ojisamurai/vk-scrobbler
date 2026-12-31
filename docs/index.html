@@ -659,9 +659,17 @@
 
 const RAW_BASE = 'https://raw.githubusercontent.com/ojisamurai/vk-scrobbler/main/docs/data/';
 const LOCAL_BASE = './data/';
-const LIVE_URL = 'https://raw.githubusercontent.com/ojisamurai/vk-scrobbler/live/status.json';
+// «Живое кольцо»: коллектор каждые 10 секунд обновляет одну из 36 веток
+// live-00 … live-35 (номер = Math.floor(время/10с) % 36). Каждая ветка
+// переиспользуется раз в 360 с — дольше 300-секундного кэша CDN, поэтому
+// файл всегда свежий. Страница сама вычисляет нужную ветку по generatedAt.
+const LIVE_BASE = 'https://raw.githubusercontent.com/ojisamurai/vk-scrobbler/live-';
+const LIVE_BUCKET_MS = 10000;
+const LIVE_RING = 36;
+const LIVE_SAFE_PHASE_MS = 7500; // к этой фазе 10-секундной корзины коллектор уже запушил данные
+const LIVE_RETRY_MS = 2500;
+const LIVE_PHASE_COMP_MS = 800; // компенсация задержки сети при оценке времени сервера
 const REFRESH_MS = 60000;
-const LIVE_REFRESH_MS = 5000;
 const STALE_WARN_MS = 20 * 60 * 1000;
 const HISTORY_LIMIT = 300;
 
@@ -670,16 +678,21 @@ const state = {
   history: null,
   live: null,
   liveRaw: '',
+  liveRecvAt: 0,
+  liveChangedAt: 0,
+  liveAt: 0,
   error: null,
   loading: true,
   query: '',
   artist: null,
   lastLoadAt: 0,
-  lastLiveAt: 0,
 };
 
 let inFlight = false;
 let liveInFlight = false;
+let liveTimer = null;
+let liveFailCount = 0;
+let lastDiscoverAt = 0;
 
 function $(id) { return document.getElementById(id); }
 
@@ -747,10 +760,8 @@ function fmtDateTime(ms) {
   return d.getDate() + ' ' + d.toLocaleString('ru-RU', { month: 'long' }) + ', ' + fmtTime(ms);
 }
 
-function timeAgo(ms) {
-  if (!Number.isFinite(ms)) return '—';
-  const diff = Math.max(0, Date.now() - ms);
-  const sec = Math.floor(diff / 1000);
+function agoText(ageMs) {
+  const sec = Math.max(0, Math.floor((Number(ageMs) || 0) / 1000));
   if (sec < 10) return 'только что';
   if (sec < 60) return sec + ' с назад';
   const min = Math.floor(sec / 60);
@@ -759,6 +770,11 @@ function timeAgo(ms) {
   if (h < 24) return h + ' ч назад';
   const d = Math.floor(h / 24);
   return d + ' дн назад';
+}
+
+function timeAgo(ms) {
+  if (!Number.isFinite(ms)) return '—';
+  return agoText(Date.now() - ms);
 }
 
 function fmtElapsed(ms) {
@@ -816,34 +832,167 @@ async function fetchOne(name) {
   return ok[0];
 }
 
-// «Живые» данные из ветки live (обновляются коллектором каждые ~10 секунд):
-// что играет сейчас + последние 20 скробблов. Если ветка недоступна или её данные
-// старше основных (docs/data/*.json), страница автоматически показывает основные.
-async function fetchLive() {
+// ── «живое» кольцо веток live-00 … live-35 ───────────────────────────────
+// Коллектор раз в 10 секунд пушит свежий status.json в ветку с номером текущей
+// 10-секундной корзины времени (mod 36). Каждая ветка переиспользуется раз в
+// 360 с > 300 с кэша raw.githubusercontent.com, поэтому свежий файл всегда
+// доступен без устаревшего кэша CDN. Часы устройства не важны: нужную ветку
+// страница вычисляет по generatedAt последнего полученного файла.
+
+function liveBranchUrl(idx) {
+  return LIVE_BASE + pad2(idx) + '/status.json';
+}
+
+async function fetchLiveBranch(idx) {
   const opts = { cache: 'no-store' };
   if (typeof AbortSignal !== 'undefined' && AbortSignal.timeout) opts.signal = AbortSignal.timeout(8000);
-  const res = await fetch(LIVE_URL + '?t=' + Date.now(), opts);
+  const res = await fetch(liveBranchUrl(idx), opts);
   if (!res.ok) throw new Error('HTTP ' + res.status);
   const data = await res.json();
-  if (!data || typeof data !== 'object') throw new Error('пустой ответ');
+  if (!data || typeof data !== 'object' || !Number.isFinite(Number(data.generatedAt))) {
+    throw new Error('неверный формат');
+  }
   return data;
+}
+
+function liveBucketOf(ts) {
+  return ((Math.floor((Number(ts) || 0) / LIVE_BUCKET_MS) % LIVE_RING) + LIVE_RING) % LIVE_RING;
+}
+
+// Оценка «сейчас» по часам сервера: generatedAt + сколько прошло с момента получения.
+function liveEpochNow() {
+  if (!state.live) return Date.now();
+  return (Number(state.live.generatedAt) || 0) + (Date.now() - state.liveRecvAt) + LIVE_PHASE_COMP_MS;
+}
+
+function acceptLive(data) {
+  const now = Date.now();
+  const gen = Number(data.generatedAt) || 0;
+  const prevGen = state.live ? Number(state.live.generatedAt) || 0 : 0;
+  state.live = data;
+  state.liveRaw = JSON.stringify(data);
+  state.liveRecvAt = now;
+  state.liveAt = now;
+  if (!state.liveChangedAt || gen > prevGen) state.liveChangedAt = now;
+}
+
+function scheduleLive(delay) {
+  if (liveTimer) clearTimeout(liveTimer);
+  liveTimer = setTimeout(() => { liveTimer = null; loadLive(); }, Math.max(1000, Math.round(delay) || 1000));
+}
+
+function pickNewestLive(results) {
+  let best = null;
+  for (const r of results) {
+    if (!r || r.status !== 'fulfilled') continue;
+    const idx = r.value.idx;
+    const data = r.value.data;
+    if (liveBucketOf(data.generatedAt) !== idx) continue;
+    if (!best || Number(data.generatedAt) > Number(best.generatedAt)) best = data;
+  }
+  return best;
+}
+
+// Поиск актуальных «живых» данных (первый запуск, сбитые часы, сон вкладки):
+// сначала 1–2 ветки по часам устройства, затем (редко) перебор всего кольца.
+async function discoverLive() {
+  lastDiscoverAt = Date.now();
+  const now = Date.now();
+  const idx = liveBucketOf(now);
+  const phase = ((now % LIVE_BUCKET_MS) + LIVE_BUCKET_MS) % LIVE_BUCKET_MS;
+  const prev = (idx + LIVE_RING - 1) % LIVE_RING;
+  const cands = phase >= LIVE_SAFE_PHASE_MS ? [idx, prev] : [prev];
+  const fast = await Promise.allSettled(cands.map((i) =>
+    fetchLiveBranch(i).then((data) => ({ idx: i, data }))
+  ));
+  let best = null;
+  for (const r of fast) {
+    if (r.status !== 'fulfilled') continue;
+    const i = r.value.idx;
+    const data = r.value.data;
+    if (liveBucketOf(data.generatedAt) !== i) continue;
+    const age = now - Number(data.generatedAt);
+    if (age < -120000 || age > 45000) continue; // у устройств часы обычно синхронизированы
+    if (!best || Number(data.generatedAt) > Number(best.generatedAt)) best = data;
+  }
+  if (best) return best;
+
+  const all = await Promise.allSettled(
+    Array.from({ length: LIVE_RING }, (_, i) =>
+      fetchLiveBranch(i).then((data) => ({ idx: i, data }))
+    )
+  );
+  return pickNewestLive(all);
 }
 
 async function loadLive(opts) {
   if (liveInFlight) return;
+  if (document.hidden && !(opts && opts.force)) {
+    scheduleLive(LIVE_RETRY_MS * 2);
+    return;
+  }
   liveInFlight = true;
+  let changed = false;
   try {
-    const data = await fetchLive();
-    const raw = JSON.stringify(data);
-    const changed = raw !== state.liveRaw;
-    state.live = data;
-    state.liveRaw = raw;
-    state.lastLiveAt = Date.now();
-    if (changed || (opts && opts.force)) render();
+    if (!state.live) {
+      const data = await discoverLive();
+      if (data && (Number(data.generatedAt) || 0) > 0) {
+        acceptLive(data);
+        liveFailCount = 0;
+        changed = true;
+      } else {
+        liveFailCount++;
+      }
+      scheduleLive(liveFailCount > 2 ? 15000 : 4000);
+    } else {
+      const est = liveEpochNow();
+      const idx = liveBucketOf(est);
+      const phase = ((est % LIVE_BUCKET_MS) + LIVE_BUCKET_MS) % LIVE_BUCKET_MS;
+      const curGen = Number(state.live.generatedAt) || 0;
+      const ageSinceGen = est - curGen;
+      const haveCurrent = liveBucketOf(curGen) === idx && ageSinceGen < LIVE_BUCKET_MS + 2500;
+      if (haveCurrent) {
+        // Данные текущей 10-секундной корзины уже есть — ждём следующую безопасную фазу.
+        scheduleLive(phase < LIVE_SAFE_PHASE_MS
+          ? LIVE_SAFE_PHASE_MS - phase + 350
+          : LIVE_BUCKET_MS - phase + LIVE_SAFE_PHASE_MS + 350);
+      } else if (phase < LIVE_SAFE_PHASE_MS) {
+        // Новая корзина ещё не гарантированно запушена — не трогаем её ветку раньше времени.
+        scheduleLive(Math.min(5000, LIVE_SAFE_PHASE_MS - phase + 350));
+      } else {
+        let data = null;
+        try {
+          data = await fetchLiveBranch(idx);
+        } catch (err) {
+          data = null;
+        }
+        const gen = data ? Number(data.generatedAt) || 0 : 0;
+        if (data && liveBucketOf(gen) === idx && gen > curGen) {
+          acceptLive(data);
+          liveFailCount = 0;
+          changed = true;
+          scheduleLive(LIVE_BUCKET_MS - phase + LIVE_SAFE_PHASE_MS + 350);
+        } else {
+          liveFailCount++;
+          // Если свежих данных нет больше минуты — ищем заново (сбой, простой, сбитые часы).
+          if (Date.now() - state.liveChangedAt > 60000 && liveFailCount >= 3 && Date.now() - lastDiscoverAt > 20000) {
+            const found = await discoverLive();
+            if (found && Number(found.generatedAt) > curGen) {
+              acceptLive(found);
+              liveFailCount = 0;
+              changed = true;
+            }
+          }
+          scheduleLive(LIVE_RETRY_MS);
+        }
+      }
+    }
   } catch (err) {
     // Тихо: остаются основные данные (обновляются вместе с коммитом БД, раз в ~5 минут).
+    scheduleLive(LIVE_RETRY_MS);
   } finally {
     liveInFlight = false;
+    if (changed || (opts && opts.force)) render();
   }
 }
 
@@ -927,10 +1076,18 @@ function setConn(kind, text) {
   $('updatedAgo').textContent = text;
 }
 
-function connText(gen) {
-  const age = Date.now() - gen;
-  if (age > STALE_WARN_MS) return ['warn', 'обновлено ' + timeAgo(gen) + ' · возможно, устарело'];
-  return ['ok', 'обновлено ' + timeAgo(gen)];
+// Возраст данных: для «живого» кольца считаем от момента, когда generatedAt
+// последний раз увеличился (не зависит от часов устройства), иначе — от generatedAt.
+function statusAgeMs(s) {
+  if (!s) return null;
+  if (state.live && liveIsFresher()) return Math.max(0, Date.now() - state.liveChangedAt);
+  return Math.max(0, Date.now() - (Number(s.generatedAt) || 0));
+}
+
+function connText(s) {
+  const age = statusAgeMs(s);
+  if (age > STALE_WARN_MS) return ['warn', 'обновлено ' + agoText(age) + ' · возможно, устарело'];
+  return ['ok', 'обновлено ' + agoText(age)];
 }
 
 function renderHeader(view) {
@@ -955,15 +1112,14 @@ function renderHeader(view) {
     if (err) setConn('err', 'нет данных');
     return;
   }
-  const gen = Number(s.generatedAt) || 0;
-  const c = connText(gen);
+  const c = connText(s);
   setConn(c[0], c[1]);
 }
 
 function tickHeader() {
   const s = currentView().status;
   if (!s) return;
-  const c = connText(Number(s.generatedAt) || 0);
+  const c = connText(s);
   setConn(c[0], c[1]);
 }
 
@@ -1017,7 +1173,7 @@ function renderNow(view) {
         '<div class="eyebrow">Сейчас играет</div>' +
         '<h2 class="now-title">Тишина</h2>' +
         '<div class="now-meta"><span>Сейчас в VK ничего не играет — как только включишь музыку, трек появится здесь.</span></div>' +
-        '<div class="now-meta"><span>Последняя проверка: ' + esc(fmtDateTime(gen)) + ' (' + esc(timeAgo(gen)) + ')</span></div>' +
+        '<div class="now-meta"><span>Последняя проверка: ' + esc(fmtDateTime(gen)) + ' (' + esc(agoText(statusAgeMs(s))) + ')</span></div>' +
       '</div>';
   }
 }
@@ -1224,7 +1380,7 @@ $('searchInput').addEventListener('input', (e) => {
 
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) return;
-  if (Date.now() - state.lastLiveAt > LIVE_REFRESH_MS) loadLive();
+  loadLive({ force: true });
   if (Date.now() - state.lastLoadAt > REFRESH_MS) load();
 });
 
@@ -1233,10 +1389,9 @@ document.addEventListener('visibilitychange', () => {
 render();
 loadLive({ force: true });
 load();
-setInterval(() => { if (!document.hidden) loadLive(); }, LIVE_REFRESH_MS);
 setInterval(() => { if (!document.hidden) load(); }, REFRESH_MS);
 setInterval(tickElapsed, 1000);
-setInterval(() => { if (!document.hidden) tickHeader(); }, 15000);
+setInterval(() => { if (!document.hidden) tickHeader(); }, 5000);
 </script>
 </body>
 </html>

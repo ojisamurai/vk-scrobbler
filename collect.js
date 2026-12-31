@@ -22,9 +22,11 @@
  *
  *    Раз в commit-every секунд (и в одиночном режиме) обновляет docs/data/status.json и
  *    docs/data/history.json — данные для статической страницы docs/index.html (GitHub Pages).
- *    Раз в live-every секунд (по умолчанию 10) кладёт компактные «живые» данные в ветку
- *    `live` (один коммит, force-push) — страница видит «сейчас играет» и новые треки
- *    почти сразу, не дожидаясь 5-минутного коммита БД. `--live-every 0` отключает.
+ *    Раз в 10 секунд кладёт компактные «живые» данные в кольцо веток live-00 … live-35
+ *    (ветка = номер 10-секундной корзины времени mod 36, один коммит через force-push) —
+ *    страница видит «сейчас играет» и новые треки через ~10–20 секунд, не дожидаясь
+ *    ни 5-минутного коммита БД, ни 5-минутного кэша raw.githubusercontent.com.
+ *    `--live-every 0` отключает.
  *
  *    Флаг --relay (для GitHub Actions): в самом начале ставит в очередь следующий запуск
  *    этого же workflow через GitHub API (workflow_dispatch, токен GITHUB_TOKEN с правом
@@ -177,14 +179,18 @@ async function relayNextRun() {
 }
 
 /**
- * Обновляет ветку `live` одним коммитом (force-push): в ней только status.json
- * с «живыми» данными (что играет сейчас + последние 20 скробблов). Так страница
- * видит изменения через ~10 секунд, не дожидаясь 5-минутного коммита БД.
+ * Обновляет одну ветку из «живого кольца» live-00 … live-35 одним коммитом
+ * (force-push): в ней только status.json с «живыми» данными (что играет сейчас +
+ * последние 8 скробблов). Номер ветки = Math.floor(generatedAt / 10 с) % 36:
+ * каждая ветка переиспользуется раз в 360 с, что больше 300-секундного кэша
+ * raw.githubusercontent.com, поэтому страница всегда читает свежий файл.
  * Работает только в git-репозитории с настроенным origin.
  */
 function updateLiveBranch(payload, cwd) {
   const run = (args, input) =>
-    spawnSync('git', args, { cwd, encoding: 'utf8', input, timeout: 20000 });
+    spawnSync('git', args, { cwd, encoding: 'utf8', input, timeout: 25000 });
+  const bucket = Math.floor(payload.generatedAt / webExport.LIVE_BUCKET_MS) % webExport.LIVE_RING;
+  const branch = 'live-' + String(bucket).padStart(2, '0');
   const json = JSON.stringify(payload);
   const blob = run(['hash-object', '-w', '--stdin'], json);
   if (blob.status !== 0) {
@@ -203,7 +209,7 @@ function updateLiveBranch(payload, cwd) {
     GIT_COMMITTER_NAME: 'vk-scrobbler-bot',
     GIT_COMMITTER_EMAIL: 'vk-scrobbler-bot@users.noreply.github.com',
   };
-  const commit = spawnSync('git', ['commit-tree', treeSha, '-m', 'live'], {
+  const commit = spawnSync('git', ['commit-tree', treeSha, '-m', `live ${branch}`], {
     cwd,
     encoding: 'utf8',
     timeout: 20000,
@@ -213,11 +219,11 @@ function updateLiveBranch(payload, cwd) {
     return { ok: false, error: (commit.stderr || commit.stdout || 'commit-tree').trim() };
   }
   const commitSha = commit.stdout.trim();
-  const push = run(['push', '-f', '--quiet', 'origin', `${commitSha}:refs/heads/live`]);
+  const push = run(['push', '-f', '--quiet', 'origin', `${commitSha}:refs/heads/${branch}`]);
   if (push.status !== 0) {
     return { ok: false, error: (push.stderr || push.stdout || 'push').trim() };
   }
-  return { ok: true, sha: commitSha };
+  return { ok: true, sha: commitSha, branch };
 }
 
 // ────────────────────────── режим 1: один цикл ──────────────────────────
@@ -297,6 +303,7 @@ async function runLoop() {
   const relay = hasFlag('relay');
   let relayDone = !relay;
   let lastRelayAttempt = 0;
+  let lastLiveBucket = -1;
   let lastLiveAt = 0;
   let lastLiveLogAt = 0;
 
@@ -365,7 +372,13 @@ async function runLoop() {
           console.error('[web] не удалось обновить docs/data:', err && err.message ? err.message : err);
         }
       }
-      const liveDue = liveEverySec > 0 && now - lastLiveAt >= liveEverySec * 1000;
+      // «Живое» кольцо обновляем один раз на каждую 10-секундную корзину времени
+      // (если live-every <= 10 с), либо по интервалу live-every.
+      const liveBucketNow = Math.floor(now / webExport.LIVE_BUCKET_MS);
+      const liveAligned = liveEverySec > 0 && liveEverySec <= webExport.LIVE_BUCKET_MS / 1000;
+      const liveDue = liveEverySec > 0 && (
+        liveAligned ? liveBucketNow !== lastLiveBucket : now - lastLiveAt >= liveEverySec * 1000
+      );
       let livePayload = null;
       if (liveDue) {
         try {
@@ -378,12 +391,13 @@ async function runLoop() {
       db = null;
 
       if (liveDue && livePayload) {
-        lastLiveAt = now;
         const liveRes = updateLiveBranch(livePayload, __dirname);
         if (liveRes.ok) {
-          if (iteration <= 2 || Date.now() - lastLiveLogAt > 120000) {
+          if (liveAligned) lastLiveBucket = liveBucketNow;
+          else lastLiveAt = now;
+          if (iteration <= 3 || Date.now() - lastLiveLogAt > 120000) {
             lastLiveLogAt = Date.now();
-            console.log(`[live] ветка live обновлена (${liveRes.sha.slice(0, 7)})`);
+            console.log(`[live] ветка ${liveRes.branch} обновлена (${liveRes.sha.slice(0, 7)})`);
           }
         } else {
           console.error('[live] не удалось обновить ветку live:', liveRes.error);
