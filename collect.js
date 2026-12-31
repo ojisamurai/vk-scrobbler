@@ -20,6 +20,9 @@
  *    обновляет data/heartbeat.txt, чтобы коммит был даже при тишине.
  *    В workflow с concurrency-группой следующий такой job стартует сразу после предыдущего.
  *
+ *    Раз в commit-every секунд (и в одиночном режиме) обновляет docs/data/status.json и
+ *    docs/data/history.json — данные для статической страницы docs/index.html (GitHub Pages).
+ *
  *    Флаг --relay (для GitHub Actions): в самом начале ставит в очередь следующий запуск
  *    этого же workflow через GitHub API (workflow_dispatch, токен GITHUB_TOKEN с правом
  *    actions: write). Не зависит от cron GitHub (он часто задерживается/не срабатывает):
@@ -33,6 +36,7 @@ const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { normalizeUser, fetchProfile } = require('./lib/vk');
 const store = require('./lib/store');
+const webExport = require('./lib/export');
 
 function arg(name, fallback) {
   const i = process.argv.indexOf('--' + name);
@@ -183,6 +187,11 @@ async function runOnce() {
       staleAfterMs: staleSec * 1000,
       endAtLastSeen: true,
     });
+    try {
+      webExport.writeWebExport(db, user, { now, action: result.action }, __dirname);
+    } catch (err) {
+      console.error('[web] не удалось обновить docs/data:', err && err.message ? err.message : err);
+    }
     console.log(
       JSON.stringify({
         ok: true,
@@ -294,11 +303,20 @@ async function runLoop() {
           (result.id ? ` #${result.id}` : '') +
           ` (${Date.now() - started} мс)`
       );
+      const commitDue = commitEverySec > 0 && now - lastCommitAt >= commitEverySec * 1000;
+      if (commitDue) {
+        // Статическая страница (docs/) обновляется вместе с коммитом БД.
+        try {
+          webExport.writeWebExport(db, user, { now, action: result.action }, __dirname);
+        } catch (err) {
+          console.error('[web] не удалось обновить docs/data:', err && err.message ? err.message : err);
+        }
+      }
       db.close();
       db = null;
 
-      if (commitEverySec > 0 && Date.now() - lastCommitAt >= commitEverySec * 1000) {
-        lastCommitAt = Date.now();
+      if (commitDue) {
+        lastCommitAt = now;
         heartbeatIfDue(heartbeatHours, __dirname);
         const message = track
           ? `scrobble: ${track.artist} — ${track.title} (${result.action})`

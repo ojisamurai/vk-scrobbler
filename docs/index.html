@@ -1,0 +1,1147 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#070a12">
+<title>VK Music Scrobbler — med0week</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%232f8bff'/%3E%3Cstop offset='1' stop-color='%237c5cff'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='16' fill='url(%23g)'/%3E%3Ctext x='32' y='45' font-size='36' text-anchor='middle' fill='white' font-family='Arial'%3E%E2%99%AA%3C/text%3E%3C/svg%3E">
+<style>
+  :root {
+    --bg: #070a12;
+    --text: #eef2ff;
+    --muted: #8b95b5;
+    --dim: #5d6888;
+    --line: rgba(255, 255, 255, 0.08);
+    --line2: rgba(255, 255, 255, 0.13);
+    --card: rgba(18, 24, 43, 0.8);
+    --card2: rgba(255, 255, 255, 0.035);
+    --vk: #2f8bff;
+    --vk2: #7c5cff;
+    --ok: #3ddc97;
+    --warn: #ffb454;
+    --err: #ff5d73;
+    --radius: 20px;
+  }
+
+  * { box-sizing: border-box; }
+
+  html, body { margin: 0; min-height: 100%; }
+
+  body {
+    background:
+      radial-gradient(1100px 600px at 85% -10%, rgba(47, 139, 255, 0.22), transparent 60%),
+      radial-gradient(900px 500px at -10% 20%, rgba(124, 92, 255, 0.16), transparent 60%),
+      linear-gradient(180deg, #070a12, #080c17 45%, #060911);
+    background-attachment: fixed;
+    color: var(--text);
+    font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, "Inter", Roboto, "Helvetica Neue", Arial, sans-serif;
+    min-height: 100vh;
+    padding: 26px 16px 48px;
+    -webkit-font-smoothing: antialiased;
+    overflow-wrap: anywhere;
+  }
+
+  ::selection { background: rgba(47, 139, 255, 0.35); }
+
+  button { font: inherit; color: inherit; }
+  a { color: #9cc4ff; }
+
+  .hidden { display: none !important; }
+
+  .app { max-width: 920px; margin: 0 auto; }
+
+  /* ── шапка ───────────────────────────────────────────── */
+  .top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    flex-wrap: wrap;
+  }
+
+  .brand { display: flex; align-items: center; gap: 13px; min-width: 0; }
+
+  .brand-icon {
+    width: 46px;
+    height: 46px;
+    border-radius: 15px;
+    display: grid;
+    place-items: center;
+    font-size: 24px;
+    line-height: 1;
+    color: #fff;
+    background: linear-gradient(135deg, var(--vk), var(--vk2));
+    box-shadow: 0 10px 28px rgba(47, 139, 255, 0.4);
+    flex-shrink: 0;
+  }
+
+  h1 {
+    margin: 0;
+    font-size: 21px;
+    font-weight: 800;
+    letter-spacing: -0.02em;
+    line-height: 1.2;
+  }
+
+  .subtitle {
+    margin: 3px 0 0;
+    font-size: 13px;
+    color: var(--muted);
+  }
+
+  .top-right { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+  .conn {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 13px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.045);
+    border: 1px solid var(--line);
+    font-size: 12.5px;
+    color: #c3cdea;
+    white-space: nowrap;
+    max-width: 100%;
+  }
+
+  .conn .dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: #66708f;
+    flex-shrink: 0;
+    transition: background 0.25s, box-shadow 0.25s;
+  }
+
+  .conn[data-state="ok"] .dot { background: var(--ok); box-shadow: 0 0 0 4px rgba(61, 220, 151, 0.16); }
+  .conn[data-state="warn"] .dot { background: var(--warn); box-shadow: 0 0 0 4px rgba(255, 180, 84, 0.16); }
+  .conn[data-state="err"] .dot { background: var(--err); box-shadow: 0 0 0 4px rgba(255, 93, 115, 0.16); }
+  .conn[data-state="load"] .dot { background: var(--warn); animation: pulse 1s ease-in-out infinite; }
+
+  @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+
+  .icon-btn {
+    width: 36px;
+    height: 36px;
+    border-radius: 50%;
+    border: 1px solid var(--line);
+    background: rgba(255, 255, 255, 0.045);
+    color: #c3cdea;
+    cursor: pointer;
+    display: grid;
+    place-items: center;
+    font-size: 17px;
+    transition: background 0.2s, transform 0.4s;
+  }
+  .icon-btn:hover { background: rgba(255, 255, 255, 0.09); }
+  .icon-btn:active { transform: scale(0.94); }
+  .icon-btn.spinning { animation: spin 0.8s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* ── панели ───────────────────────────────────────────── */
+  .panel {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    box-shadow: 0 18px 50px rgba(0, 0, 0, 0.35);
+  }
+
+  .error-bar {
+    margin-top: 14px;
+    padding: 10px 14px;
+    border-radius: 14px;
+    border: 1px solid rgba(255, 93, 115, 0.35);
+    background: rgba(255, 93, 115, 0.1);
+    color: #ffd0d7;
+    font-size: 13px;
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+  }
+  .error-bar button {
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    background: rgba(255, 255, 255, 0.06);
+    border-radius: 10px;
+    padding: 5px 12px;
+    cursor: pointer;
+    font-size: 12.5px;
+  }
+
+  /* ── сейчас играет ────────────────────────────────────── */
+  .now {
+    margin-top: 20px;
+    padding: 20px;
+    display: flex;
+    gap: 20px;
+    align-items: center;
+    position: relative;
+    overflow: hidden;
+  }
+
+  .now::before {
+    content: "";
+    position: absolute;
+    inset: -40% -20% auto -20%;
+    height: 140px;
+    background: radial-gradient(closest-side, rgba(47, 139, 255, 0.18), transparent);
+    pointer-events: none;
+  }
+  .now.is-idle::before { opacity: 0.35; }
+
+  .cover {
+    width: 118px;
+    height: 118px;
+    border-radius: 18px;
+    overflow: hidden;
+    flex-shrink: 0;
+    background: linear-gradient(135deg, rgba(47, 139, 255, 0.32), rgba(124, 92, 255, 0.32));
+    border: 1px solid var(--line2);
+    display: grid;
+    place-items: center;
+    position: relative;
+    z-index: 1;
+  }
+  .cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .cover .cover-note { font-size: 42px; color: rgba(255, 255, 255, 0.85); display: none; }
+  .cover.noimg .cover-note { display: block; }
+
+  .now-body { min-width: 0; flex: 1; position: relative; z-index: 1; }
+
+  .eyebrow {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 11.5px;
+    font-weight: 700;
+    letter-spacing: 0.09em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+  .eyebrow.live { color: var(--ok); }
+  .pulse {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: currentColor;
+    box-shadow: 0 0 0 0 rgba(61, 220, 151, 0.6);
+    animation: ring 1.8s ease-out infinite;
+  }
+  @keyframes ring {
+    0% { box-shadow: 0 0 0 0 rgba(61, 220, 151, 0.55); }
+    100% { box-shadow: 0 0 0 10px rgba(61, 220, 151, 0); }
+  }
+
+  .now-title {
+    margin: 8px 0 8px;
+    font-size: clamp(20px, 4.4vw, 27px);
+    font-weight: 800;
+    letter-spacing: -0.02em;
+    line-height: 1.18;
+  }
+
+  .now.idle .now-title { color: #c9d3ef; font-weight: 700; }
+
+  .now-meta {
+    margin-top: 10px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px 8px;
+    align-items: center;
+    font-size: 13px;
+    color: var(--muted);
+  }
+  .now-meta b { color: #d7e2ff; font-weight: 650; }
+  .dot-sep { color: var(--dim); }
+
+  /* ── чипы исполнителей ────────────────────────────────── */
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 4px 10px;
+    border-radius: 999px;
+    border: 1px solid rgba(124, 170, 255, 0.22);
+    background: rgba(47, 139, 255, 0.1);
+    color: #cfe0ff;
+    font-size: 12.5px;
+    line-height: 1.35;
+    cursor: pointer;
+    transition: background 0.15s, border-color 0.15s;
+    text-align: left;
+  }
+  .chip:hover { background: rgba(47, 139, 255, 0.2); border-color: rgba(124, 170, 255, 0.4); }
+  .chip.active { background: rgba(124, 92, 255, 0.3); border-color: rgba(160, 140, 255, 0.6); color: #fff; }
+
+  .chips.small .chip { padding: 2px 8px; font-size: 11.5px; }
+  .chip-static { cursor: default; }
+  .chip-static:hover { background: rgba(47, 139, 255, 0.1); border-color: rgba(124, 170, 255, 0.22); }
+
+  /* ── статистика ───────────────────────────────────────── */
+  .stats {
+    margin-top: 14px;
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  .stat { padding: 14px 15px; border-radius: 16px; min-width: 0; }
+  .stat-label { font-size: 11px; color: var(--muted); letter-spacing: 0.04em; text-transform: uppercase; font-weight: 600; }
+  .stat-value { margin-top: 5px; font-size: 21px; font-weight: 800; letter-spacing: -0.02em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .stat-sub { margin-top: 2px; font-size: 11.5px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  /* ── основная сетка ───────────────────────────────────── */
+  .grid {
+    margin-top: 14px;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 300px;
+    gap: 14px;
+    align-items: start;
+  }
+
+  .section-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .section-title { margin: 0; font-size: 16px; font-weight: 800; letter-spacing: -0.01em; }
+  .section-note { font-size: 12px; color: var(--dim); }
+
+  /* ── топ исполнителей ─────────────────────────────────── */
+  .top-artists { padding: 16px 16px 12px; position: sticky; top: 14px; }
+  .ta-list { margin-top: 12px; display: flex; flex-direction: column; gap: 4px; }
+
+  .ta {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    width: 100%;
+    padding: 7px 10px;
+    border: 1px solid transparent;
+    border-radius: 10px;
+    background: rgba(255, 255, 255, 0.028);
+    cursor: pointer;
+    overflow: hidden;
+    text-align: left;
+    font-size: 13px;
+    transition: background 0.15s, border-color 0.15s;
+  }
+  .ta:hover { background: rgba(255, 255, 255, 0.06); }
+  .ta.active { border-color: rgba(160, 140, 255, 0.55); background: rgba(124, 92, 255, 0.16); }
+  .ta .ta-bar {
+    position: absolute;
+    left: 0; top: 0; bottom: 0;
+    background: linear-gradient(90deg, rgba(47, 139, 255, 0.26), rgba(124, 92, 255, 0.16));
+    border-radius: 10px;
+    pointer-events: none;
+  }
+  .ta .ta-name { position: relative; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ta .ta-count { position: relative; color: var(--muted); font-variant-numeric: tabular-nums; font-size: 12px; flex-shrink: 0; }
+  .ta-empty { padding: 12px 4px; color: var(--dim); font-size: 13px; }
+
+  /* ── история ──────────────────────────────────────────── */
+  .history { padding: 16px 16px 8px; }
+
+  .history-tools {
+    margin-top: 12px;
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    align-items: center;
+  }
+
+  .search {
+    flex: 1;
+    min-width: 180px;
+    position: relative;
+  }
+  .search input {
+    width: 100%;
+    padding: 9px 12px 9px 34px;
+    border-radius: 12px;
+    border: 1px solid var(--line);
+    background: rgba(255, 255, 255, 0.04);
+    color: var(--text);
+    font: inherit;
+    font-size: 13.5px;
+    outline: none;
+    transition: border-color 0.15s, background 0.15s;
+  }
+  .search input::placeholder { color: var(--dim); }
+  .search input:focus { border-color: rgba(124, 170, 255, 0.5); background: rgba(255, 255, 255, 0.06); }
+  .search::before {
+    content: "⌕";
+    position: absolute;
+    left: 12px;
+    top: 50%;
+    transform: translateY(-52%);
+    font-size: 17px;
+    color: var(--dim);
+    pointer-events: none;
+  }
+
+  .filter-reset {
+    border: 1px solid rgba(160, 140, 255, 0.5);
+    background: rgba(124, 92, 255, 0.2);
+    color: #e6e0ff;
+    border-radius: 999px;
+    padding: 7px 12px;
+    font-size: 12.5px;
+    cursor: pointer;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .history-meta { margin-top: 10px; font-size: 12px; color: var(--dim); }
+
+  .history-list { margin-top: 6px; }
+
+  .day { padding-top: 10px; }
+  .day + .day { margin-top: 6px; border-top: 1px solid var(--line); }
+  .day-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 6px 2px 8px;
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+  .day-count { font-weight: 600; color: var(--dim); letter-spacing: 0; }
+
+  .track {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 9px 2px;
+    border-radius: 12px;
+  }
+  .track + .track { border-top: 1px solid rgba(255, 255, 255, 0.045); }
+
+  .t-cover {
+    width: 44px;
+    height: 44px;
+    border-radius: 11px;
+    overflow: hidden;
+    flex-shrink: 0;
+    background: linear-gradient(135deg, rgba(47, 139, 255, 0.26), rgba(124, 92, 255, 0.26));
+    border: 1px solid var(--line);
+    display: grid;
+    place-items: center;
+    color: rgba(255, 255, 255, 0.65);
+    font-size: 17px;
+  }
+  .t-cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .t-cover span { display: none; }
+  .t-cover.noimg span { display: block; }
+  .t-cover.noimg img { display: none; }
+
+  .t-main { min-width: 0; flex: 1; }
+  .t-title { font-size: 14px; font-weight: 650; line-height: 1.3; overflow-wrap: anywhere; }
+  .t-main .chips { margin-top: 4px; }
+
+  .t-side {
+    flex-shrink: 0;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+    line-height: 1.35;
+  }
+  .t-time { font-size: 12.5px; color: #b7c3e4; }
+  .t-side .dur { font-size: 11.5px; color: var(--dim); }
+  .track.live .t-side .dur { color: var(--ok); font-weight: 650; }
+  .track.live .t-title::after {
+    content: "сейчас";
+    display: inline-block;
+    margin-left: 7px;
+    padding: 1px 7px;
+    border-radius: 999px;
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    vertical-align: 2px;
+    color: #062418;
+    background: var(--ok);
+  }
+
+  .empty {
+    padding: 26px 8px 22px;
+    text-align: center;
+    color: var(--dim);
+    font-size: 13.5px;
+  }
+  .empty button {
+    margin-top: 10px;
+    border: 1px solid var(--line2);
+    background: rgba(255, 255, 255, 0.06);
+    border-radius: 11px;
+    padding: 7px 14px;
+    cursor: pointer;
+    font-size: 13px;
+  }
+
+  .foot {
+    margin-top: 22px;
+    display: flex;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    font-size: 12px;
+    color: var(--dim);
+  }
+  .foot a { color: #8fb6f5; text-decoration: none; border-bottom: 1px dotted rgba(143, 182, 245, 0.4); }
+  .foot a:hover { color: #cfe0ff; }
+
+  .skeleton {
+    display: inline-block;
+    height: 1em;
+    width: 120px;
+    border-radius: 6px;
+    background: linear-gradient(90deg, rgba(255, 255, 255, 0.06), rgba(255, 255, 255, 0.12), rgba(255, 255, 255, 0.06));
+    background-size: 200% 100%;
+    animation: sk 1.4s linear infinite;
+    vertical-align: middle;
+  }
+  @keyframes sk { to { background-position: -200% 0; } }
+
+  /* ── адаптив ──────────────────────────────────────────── */
+  @media (max-width: 860px) {
+    .grid { grid-template-columns: minmax(0, 1fr); }
+    .top-artists { position: static; order: 2; }
+    .history { order: 1; }
+    .ta-list { flex-direction: row; flex-wrap: wrap; gap: 6px; }
+    .ta { width: auto; flex: 0 1 auto; gap: 8px; padding: 6px 10px; }
+    .ta .ta-bar { display: none; }
+    .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+
+  @media (max-width: 560px) {
+    body { padding: 16px 11px 36px; }
+    .top { gap: 10px; }
+    .brand-icon { width: 40px; height: 40px; border-radius: 13px; font-size: 21px; }
+    h1 { font-size: 18px; }
+    .subtitle { font-size: 12px; }
+    .now { padding: 14px; gap: 13px; align-items: flex-start; }
+    .cover { width: 82px; height: 82px; border-radius: 14px; }
+    .cover .cover-note { font-size: 30px; }
+    .now-title { font-size: 19px; margin: 6px 0 6px; }
+    .now-meta { font-size: 12px; margin-top: 8px; }
+    .stat { padding: 11px 12px; border-radius: 14px; }
+    .stat-value { font-size: 18px; }
+    .stat-label { font-size: 10px; }
+    .stat-sub { font-size: 10.5px; }
+    .top-artists, .history { padding: 13px 12px 8px; }
+    .t-cover { width: 38px; height: 38px; border-radius: 10px; }
+    .track { gap: 10px; padding: 8px 0; }
+    .t-title { font-size: 13.5px; }
+    .t-side { min-width: 42px; }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    * { animation: none !important; transition: none !important; }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="top">
+    <div class="brand">
+      <div class="brand-icon" aria-hidden="true">♪</div>
+      <div>
+        <h1>VK Music Scrobbler</h1>
+        <p class="subtitle">медиастатус <b id="userName">@med0week</b> · облачный сбор 24/7</p>
+      </div>
+    </div>
+    <div class="top-right">
+      <div class="conn" id="conn" data-state="load" title="Время последнего обновления данных">
+        <span class="dot"></span>
+        <span id="updatedAgo">загрузка…</span>
+      </div>
+      <button class="icon-btn" id="refreshBtn" type="button" aria-label="Обновить данные" title="Обновить">⟳</button>
+    </div>
+  </header>
+
+  <div class="error-bar hidden" id="errorBar" role="status">
+    <span id="errorText"></span>
+    <button type="button" id="retryBtn">Повторить</button>
+  </div>
+
+  <section class="now panel is-idle" id="nowCard" aria-live="polite">
+    <div class="cover noimg"><span class="cover-note">♪</span></div>
+    <div class="now-body">
+      <div class="eyebrow">Сейчас играет</div>
+      <h2 class="now-title"><span class="skeleton"></span></h2>
+      <div class="now-meta">Загружаем данные…</div>
+    </div>
+  </section>
+
+  <section class="stats" aria-label="Статистика">
+    <div class="stat panel">
+      <div class="stat-label">Прослушиваний</div>
+      <div class="stat-value" id="statTotal">—</div>
+      <div class="stat-sub" id="statTotalSub">всего в базе</div>
+    </div>
+    <div class="stat panel">
+      <div class="stat-label">Время в музыке</div>
+      <div class="stat-value" id="statTime">—</div>
+      <div class="stat-sub">по длительности сессий</div>
+    </div>
+    <div class="stat panel">
+      <div class="stat-label">Исполнителей</div>
+      <div class="stat-value" id="statArtists">—</div>
+      <div class="stat-sub">уникальных</div>
+    </div>
+    <div class="stat panel">
+      <div class="stat-label">С нами с</div>
+      <div class="stat-value" id="statSince">—</div>
+      <div class="stat-sub">первый скроббл</div>
+    </div>
+  </section>
+
+  <div class="grid">
+    <section class="history panel" id="history">
+      <div class="section-head">
+        <h2 class="section-title">История</h2>
+        <span class="section-note" id="historyMeta"></span>
+      </div>
+      <div class="history-tools">
+        <div class="search">
+          <input type="search" id="searchInput" placeholder="Найти трек или исполнителя" autocomplete="off" enterkeyhint="search">
+        </div>
+        <button type="button" class="filter-reset hidden" id="filterReset"></button>
+      </div>
+      <div class="history-list" id="historyList">
+        <div class="empty">Загрузка истории…</div>
+      </div>
+    </section>
+
+    <aside class="top-artists panel" aria-label="Топ исполнителей">
+      <div class="section-head">
+        <h2 class="section-title">Топ исполнителей</h2>
+        <span class="section-note" id="topArtistsMeta"></span>
+      </div>
+      <div class="ta-list" id="topArtists">
+        <div class="ta-empty">Загрузка…</div>
+      </div>
+    </aside>
+  </div>
+
+  <footer class="foot">
+    <span>Проверка VK каждые 5 секунд на GitHub Actions · страница обновляется раз в ~5 минут</span>
+    <span><a href="https://github.com/ojisamurai/vk-scrobbler" target="_blank" rel="noopener">Исходники и Actions</a></span>
+  </footer>
+</div>
+<noscript>
+  <div style="max-width:920px;margin:20px auto;padding:16px;border:1px solid rgba(255,255,255,.15);border-radius:16px">
+    Для отображения истории нужен JavaScript. Данные лежат в <a href="data/history.json">data/history.json</a>.
+  </div>
+</noscript>
+
+<script>
+'use strict';
+
+const RAW_BASE = 'https://raw.githubusercontent.com/ojisamurai/vk-scrobbler/main/docs/data/';
+const LOCAL_BASE = './data/';
+const REFRESH_MS = 60000;
+const STALE_WARN_MS = 20 * 60 * 1000;
+const HISTORY_LIMIT = 300;
+
+const state = {
+  status: null,
+  history: null,
+  error: null,
+  loading: true,
+  query: '',
+  artist: null,
+  lastLoadAt: 0,
+};
+
+let inFlight = false;
+
+function $(id) { return document.getElementById(id); }
+
+function esc(v) {
+  return String(v === null || v === undefined ? '' : v)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function safeUrl(u) {
+  if (!u) return '';
+  let s = String(u).trim();
+  if (s.startsWith('//')) s = 'https:' + s;
+  if (/^http:\/\//i.test(s)) s = 'https://' + s.slice(7);
+  return /^https:\/\//i.test(s) ? s : '';
+}
+
+function pad2(n) { return n < 10 ? '0' + n : String(n); }
+
+function fmtTime(ms) {
+  if (!Number.isFinite(ms)) return '';
+  const d = new Date(ms);
+  return pad2(d.getHours()) + ':' + pad2(d.getMinutes());
+}
+
+function dayKey(ms) {
+  const d = new Date(ms);
+  return d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate();
+}
+
+function dayLabel(ms) {
+  const now = new Date();
+  const d = new Date(ms);
+  const todayKey = dayKey(now.getTime());
+  const yesterdayKey = dayKey(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1).getTime());
+  const key = dayKey(ms);
+  if (key === todayKey) return 'Сегодня';
+  if (key === yesterdayKey) return 'Вчера';
+  const sameYear = d.getFullYear() === now.getFullYear();
+  try {
+    return new Intl.DateTimeFormat('ru-RU', sameYear
+      ? { day: 'numeric', month: 'long' }
+      : { day: 'numeric', month: 'long', year: 'numeric' }).format(d);
+  } catch {
+    return d.toLocaleDateString();
+  }
+}
+
+function fmtDateShort(ms) {
+  if (!Number.isFinite(ms)) return '—';
+  const d = new Date(ms);
+  try {
+    return new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'short', year: 'numeric' }).format(d).replace('.', '');
+  } catch {
+    return d.toLocaleDateString();
+  }
+}
+
+function fmtDateTime(ms) {
+  if (!Number.isFinite(ms)) return '';
+  const d = new Date(ms);
+  return d.getDate() + ' ' + d.toLocaleString('ru-RU', { month: 'long' }) + ', ' + fmtTime(ms);
+}
+
+function timeAgo(ms) {
+  if (!Number.isFinite(ms)) return '—';
+  const diff = Math.max(0, Date.now() - ms);
+  const sec = Math.floor(diff / 1000);
+  if (sec < 10) return 'только что';
+  if (sec < 60) return sec + ' с назад';
+  const min = Math.floor(sec / 60);
+  if (min < 60) return min + ' мин назад';
+  const h = Math.floor(min / 60);
+  if (h < 24) return h + ' ч назад';
+  const d = Math.floor(h / 24);
+  return d + ' дн назад';
+}
+
+function fmtElapsed(ms) {
+  const total = Math.max(0, Math.floor((Number(ms) || 0) / 1000));
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  if (h > 0) return h + ':' + pad2(m) + ':' + pad2(s);
+  return m + ':' + pad2(s);
+}
+
+function fmtListen(ms) {
+  const totalMin = Math.max(0, Math.round((Number(ms) || 0) / 60000));
+  if (totalMin < 60) return totalMin + ' мин';
+  const h = Math.floor(totalMin / 60);
+  const m = totalMin % 60;
+  const d = Math.floor(h / 24);
+  if (d > 0) return d + ' д ' + (h % 24) + ' ч';
+  return h + ' ч' + (m ? ' ' + m + ' мин' : '');
+}
+
+function fmtNum(n) {
+  const v = Number(n) || 0;
+  try { return v.toLocaleString('ru-RU'); } catch { return String(v); }
+}
+
+function artistsOf(item) {
+  const arr = Array.isArray(item.artists) && item.artists.length ? item.artists : [item.artistRaw || item.artist || ''];
+  return arr.map((a) => String(a || '').trim()).filter(Boolean);
+}
+
+function chipsHtml(artists, small) {
+  return artists.map((a) => (
+    '<button type="button" class="chip" data-artist="' + esc(a) + '" title="Показать треки с этим исполнителем">' + esc(a) + '</button>'
+  )).join('');
+}
+
+// ────────────────────────── загрузка ──────────────────────────
+
+async function fetchOne(name) {
+  const bust = 't=' + Date.now();
+  const urls = [RAW_BASE + name + '?' + bust, LOCAL_BASE + name + '?' + bust];
+  const results = await Promise.allSettled(urls.map(async (url) => {
+    const opts = { cache: 'no-store' };
+    if (typeof AbortSignal !== 'undefined' && AbortSignal.timeout) opts.signal = AbortSignal.timeout(12000);
+    const res = await fetch(url, opts);
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    return res.json();
+  }));
+  const ok = results
+    .filter((r) => r.status === 'fulfilled' && r.value && typeof r.value === 'object')
+    .map((r) => r.value);
+  if (!ok.length) throw new Error('данные недоступны');
+  ok.sort((a, b) => (Number(b.generatedAt) || 0) - (Number(a.generatedAt) || 0));
+  return ok[0];
+}
+
+async function load(opts) {
+  if (inFlight) return;
+  inFlight = true;
+  const manual = opts && opts.manual;
+  const btn = $('refreshBtn');
+  if (manual) btn.classList.add('spinning');
+  if (!state.status) setConn('load', 'загрузка…');
+  try {
+    const [status, history] = await Promise.all([fetchOne('status.json'), fetchOne('history.json')]);
+    state.status = status;
+    state.history = history;
+    state.error = null;
+    state.lastLoadAt = Date.now();
+  } catch (err) {
+    state.error = err && err.message ? err.message : String(err);
+  } finally {
+    inFlight = false;
+    state.loading = false;
+    btn.classList.remove('spinning');
+    render();
+  }
+}
+
+function setConn(kind, text) {
+  const conn = $('conn');
+  conn.dataset.state = kind;
+  $('updatedAgo').textContent = text;
+}
+
+function renderHeader() {
+  const s = state.status;
+  const h = state.history;
+  const user = (s && s.user) || (h && h.user);
+  if (user) $('userName').textContent = '@' + user;
+
+  const bar = $('errorBar');
+  if (state.error) {
+    $('errorText').textContent = (s || h)
+      ? 'Не удалось обновить данные (' + state.error + '). Показаны последние загруженные.'
+      : 'Не удалось загрузить данные: ' + state.error + '.';
+    bar.classList.remove('hidden');
+  } else {
+    bar.classList.add('hidden');
+  }
+
+  if (!s) {
+    if (state.error) setConn('err', 'нет данных');
+    return;
+  }
+  const gen = Number(s.generatedAt) || 0;
+  const age = Date.now() - gen;
+  if (age > STALE_WARN_MS) {
+    setConn('warn', 'обновлено ' + timeAgo(gen) + ' · возможно, устарело');
+  } else {
+    setConn('ok', 'обновлено ' + timeAgo(gen));
+  }
+}
+
+function tickHeader() {
+  const s = state.status;
+  if (!s) return;
+  const gen = Number(s.generatedAt) || 0;
+  const age = Date.now() - gen;
+  if (age > STALE_WARN_MS) {
+    setConn('warn', 'обновлено ' + timeAgo(gen) + ' · возможно, устарело');
+  } else {
+    setConn('ok', 'обновлено ' + timeAgo(gen));
+  }
+}
+
+// ────────────────────────── сейчас играет ──────────────────────────
+
+function renderNow() {
+  const el = $('nowCard');
+  const s = state.status;
+  if (!s) {
+    el.classList.add('is-idle');
+    el.innerHTML =
+      '<div class="cover noimg"><span class="cover-note">♪</span></div>' +
+      '<div class="now-body">' +
+        '<div class="eyebrow">' + (state.error ? 'Нет связи' : 'Сейчас играет') + '</div>' +
+        '<h2 class="now-title">' + (state.error ? 'Не удалось загрузить данные' : 'Загрузка…') + '</h2>' +
+        '<div class="now-meta">' + (state.error ? 'Проверьте подключение и попробуйте ещё раз.' : 'Загружаем статус из облака…') + '</div>' +
+      '</div>';
+    return;
+  }
+
+  const p = s.playing;
+  if (p) {
+    el.classList.remove('is-idle');
+    const cover = safeUrl(p.cover);
+    const artists = artistsOf(p);
+    const started = Number(p.startedAt) || 0;
+    const elapsed = Math.max(0, Date.now() - started);
+    el.innerHTML =
+      '<div class="cover' + (cover ? '' : ' noimg') + '">' +
+        (cover ? '<img src="' + esc(cover) + '" alt="Обложка" referrerpolicy="no-referrer" onerror="this.parentElement.classList.add(\'noimg\');this.remove()">' : '') +
+        '<span class="cover-note">♪</span>' +
+      '</div>' +
+      '<div class="now-body">' +
+        '<div class="eyebrow live"><span class="pulse"></span> Сейчас играет</div>' +
+        '<h2 class="now-title">' + esc(p.title || 'Без названия') + '</h2>' +
+        '<div class="chips">' + chipsHtml(artists) + '</div>' +
+        '<div class="now-meta">' +
+          '<span>начало в ' + fmtTime(started) + '</span>' +
+          '<span class="dot-sep">·</span>' +
+          '<span>идёт <b id="nowElapsed" data-elapsed-since="' + started + '">' + fmtElapsed(elapsed) + '</b></span>' +
+          (p.duration ? '<span class="dot-sep">·</span><span>трек на ' + fmtElapsed(p.duration * 1000) + '</span>' : '') +
+        '</div>' +
+      '</div>';
+  } else {
+    el.classList.add('is-idle');
+    const gen = Number(s.generatedAt) || 0;
+    el.innerHTML =
+      '<div class="cover noimg"><span class="cover-note">♪</span></div>' +
+      '<div class="now-body">' +
+        '<div class="eyebrow">Сейчас играет</div>' +
+        '<h2 class="now-title">Тишина</h2>' +
+        '<div class="now-meta"><span>Сейчас в VK ничего не играет — как только включишь музыку, трек появится здесь.</span></div>' +
+        '<div class="now-meta"><span>Последняя проверка: ' + esc(fmtDateTime(gen)) + ' (' + esc(timeAgo(gen)) + ')</span></div>' +
+      '</div>';
+  }
+}
+
+// ────────────────────────── статистика ──────────────────────────
+
+function renderStats() {
+  const h = state.history;
+  const s = state.status;
+  if (!h) return;
+  const total = Number(h.totalScrobbles) || 0;
+  $('statTotal').textContent = fmtNum(total);
+  $('statTotalSub').textContent = total > (h.scrobbles ? h.scrobbles.length : 0)
+    ? 'в базе · здесь последние ' + (h.scrobbles ? h.scrobbles.length : 0)
+    : 'всего в базе';
+  $('statTime').textContent = fmtListen(h.totalListenMs);
+  $('statArtists').textContent = fmtNum(h.artistsCount || (h.topArtists ? h.topArtists.length : 0));
+  $('statSince').textContent = h.firstStartedAt ? fmtDateShort(h.firstStartedAt) : '—';
+}
+
+// ────────────────────────── топ исполнителей ──────────────────────────
+
+function renderTopArtists() {
+  const el = $('topArtists');
+  const h = state.history;
+  if (!h) { el.innerHTML = '<div class="ta-empty">Загрузка…</div>'; return; }
+  const all = (h.topArtists || []).slice(0, 12);
+  $('topArtistsMeta').textContent = (h.artistsCount || all.length) ? 'всего ' + fmtNum(h.artistsCount || all.length) : '';
+  if (!all.length) {
+    el.innerHTML = '<div class="ta-empty">Пока пусто — статистика появится после первых треков.</div>';
+    return;
+  }
+  const max = Math.max(1, Number(all[0].count) || 1);
+  const cur = state.artist ? state.artist.toLowerCase() : '';
+  el.innerHTML = all.map((a) => {
+    const active = cur && String(a.name).toLowerCase() === cur;
+    const width = Math.max(4, Math.round((Number(a.count) / max) * 100));
+    return '<button type="button" class="ta' + (active ? ' active' : '') + '" data-artist="' + esc(a.name) + '" title="' + esc(a.name) + ' — ' + a.count + '">' +
+      '<span class="ta-bar" style="width:' + width + '%"></span>' +
+      '<span class="ta-name">' + esc(a.name) + '</span>' +
+      '<span class="ta-count">' + fmtNum(a.count) + '</span>' +
+    '</button>';
+  }).join('');
+}
+
+// ────────────────────────── история ──────────────────────────
+
+function renderHistory() {
+  const listEl = $('historyList');
+  const metaEl = $('historyMeta');
+  const resetBtn = $('filterReset');
+  const h = state.history;
+
+  if (!h) {
+    metaEl.textContent = '';
+    resetBtn.classList.add('hidden');
+    listEl.innerHTML = state.error
+      ? '<div class="empty">Не удалось загрузить историю.<br><button type="button" onclick="load({manual:true})">Повторить</button></div>'
+      : '<div class="empty">Загрузка истории…</div>';
+    return;
+  }
+
+  const q = state.query.trim().toLowerCase();
+  const artistLc = state.artist ? state.artist.toLowerCase() : '';
+  const all = Array.isArray(h.scrobbles) ? h.scrobbles : [];
+
+  if (state.artist) {
+    resetBtn.textContent = 'Исполнитель: ' + state.artist + ' ×';
+    resetBtn.classList.remove('hidden');
+  } else {
+    resetBtn.classList.add('hidden');
+  }
+
+  const items = all.filter((it) => {
+    if (artistLc) {
+      const arr = artistsOf(it).map((a) => a.toLowerCase());
+      if (!arr.includes(artistLc)) return false;
+    }
+    if (q) {
+      const hay = [it.title || '', it.artistRaw || '', artistsOf(it).join(' ')].join(' ').toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+
+  const total = Number(h.totalScrobbles) || all.length;
+  if (q || state.artist) {
+    metaEl.textContent = 'найдено ' + items.length + ' из ' + all.length + ' загруженных';
+  } else if (total > all.length) {
+    metaEl.textContent = 'последние ' + all.length + ' из ' + fmtNum(total);
+  } else {
+    metaEl.textContent = 'записей: ' + fmtNum(all.length);
+  }
+
+  if (!items.length) {
+    listEl.innerHTML = '<div class="empty">' + (all.length ? 'Ничего не найдено. Попробуй изменить запрос или сбросить фильтр.' : 'Пока нет ни одного скроббла. Включи музыку в VK — трек появится здесь в течение ~5 минут.') + '</div>';
+    return;
+  }
+
+  const groups = [];
+  const map = new Map();
+  for (const it of items) {
+    const key = dayKey(it.startedAt);
+    let g = map.get(key);
+    if (!g) { g = { key: key, ts: it.startedAt, items: [] }; map.set(key, g); groups.push(g); }
+    g.items.push(it);
+  }
+
+  listEl.innerHTML = groups.map((g) => {
+    return '<div class="day">' +
+      '<div class="day-head"><span>' + esc(dayLabel(g.ts)) + '</span><span class="day-count">' + g.items.length + '</span></div>' +
+      g.items.map(rowHtml).join('') +
+    '</div>';
+  }).join('');
+}
+
+function rowHtml(it) {
+  const cover = safeUrl(it.cover);
+  const artists = artistsOf(it);
+  const live = it.endedAt === null || it.endedAt === undefined;
+  const end = live ? Math.max(Number(it.lastSeenAt) || 0, Number(it.startedAt) || 0) : Number(it.endedAt) || 0;
+  const durMs = Math.max(0, end - (Number(it.startedAt) || 0));
+  const started = Number(it.startedAt) || 0;
+  return '<article class="track' + (live ? ' live' : '') + '">' +
+    '<div class="t-cover' + (cover ? '' : ' noimg') + '">' +
+      (cover ? '<img src="' + esc(cover) + '" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.parentElement.classList.add(\'noimg\');this.remove()">' : '') +
+      '<span>♪</span>' +
+    '</div>' +
+    '<div class="t-main">' +
+      '<div class="t-title">' + esc(it.title || 'Без названия') + '</div>' +
+      '<div class="chips small">' + chipsHtml(artists) + '</div>' +
+    '</div>' +
+    '<div class="t-side">' +
+      '<div class="t-time">' + fmtTime(started) + '</div>' +
+      '<div class="dur"' + (live ? ' data-elapsed-since="' + started + '"' : '') + '>' + fmtElapsed(durMs) + '</div>' +
+    '</div>' +
+  '</article>';
+}
+
+// ────────────────────────── общий рендер ──────────────────────────
+
+function render() {
+  renderHeader();
+  renderNow();
+  renderStats();
+  renderTopArtists();
+  renderHistory();
+}
+
+function tickElapsed() {
+  const now = Date.now();
+  document.querySelectorAll('[data-elapsed-since]').forEach((el) => {
+    const since = Number(el.getAttribute('data-elapsed-since')) || 0;
+    el.textContent = fmtElapsed(Math.max(0, now - since));
+  });
+  tickHeader();
+}
+
+// ────────────────────────── события ──────────────────────────
+
+document.addEventListener('click', (e) => {
+  const t = e.target.closest ? e.target.closest('[data-artist]') : null;
+  if (t) {
+    const name = t.getAttribute('data-artist') || '';
+    if (!name) return;
+    const same = state.artist && state.artist.toLowerCase() === name.toLowerCase();
+    state.artist = same ? null : name;
+    renderTopArtists();
+    renderHistory();
+    if (!same) {
+      const hist = $('history');
+      if (hist && hist.scrollIntoView) {
+        try { hist.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch { hist.scrollIntoView(); }
+      }
+      if (window.matchMedia && window.matchMedia('(max-width: 860px)').matches && !state.query) {
+        // на телефоне после выбора исполнителя не мешаем — просто оставляем прокрутку к истории
+      }
+    }
+    return;
+  }
+});
+
+$('refreshBtn').addEventListener('click', () => load({ manual: true }));
+$('retryBtn').addEventListener('click', () => load({ manual: true }));
+
+$('filterReset').addEventListener('click', () => {
+  state.artist = null;
+  renderTopArtists();
+  renderHistory();
+});
+
+let searchTimer = null;
+$('searchInput').addEventListener('input', (e) => {
+  const v = e.target.value || '';
+  if (searchTimer) clearTimeout(searchTimer);
+  searchTimer = setTimeout(() => {
+    state.query = v;
+    renderHistory();
+  }, 120);
+});
+
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && Date.now() - state.lastLoadAt > REFRESH_MS) load();
+});
+
+// ────────────────────────── старт ──────────────────────────
+
+render();
+load();
+setInterval(() => { if (!document.hidden) load(); }, REFRESH_MS);
+setInterval(tickElapsed, 1000);
+setInterval(() => { if (!document.hidden) tickHeader(); }, 15000);
+</script>
+</body>
+</html>
