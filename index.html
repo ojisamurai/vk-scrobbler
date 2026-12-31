@@ -1,0 +1,1779 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>VK Music Scrobbler — med0week</title>
+<style>
+  :root {
+    --bg: #070a12;
+    --text: #eef2ff;
+    --muted: #8b95b5;
+    --dim: #5d6888;
+    --line: rgba(255, 255, 255, 0.08);
+    --card: rgba(18, 24, 43, 0.82);
+    --vk: #2f8bff;
+    --vk2: #7c5cff;
+    --ok: #3ddc97;
+    --warn: #ffb454;
+    --err: #ff5d73;
+    --radius: 20px;
+  }
+
+  * { box-sizing: border-box; }
+
+  html, body { margin: 0; min-height: 100%; }
+
+  body {
+    background:
+      radial-gradient(1100px 600px at 85% -10%, rgba(47, 139, 255, 0.22), transparent 60%),
+      radial-gradient(900px 500px at -10% 20%, rgba(124, 92, 255, 0.16), transparent 60%),
+      linear-gradient(180deg, #070a12, #080c17 45%, #060911);
+    background-attachment: fixed;
+    color: var(--text);
+    font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, "Inter", Roboto, "Helvetica Neue", Arial, sans-serif;
+    min-height: 100vh;
+    padding: 32px 20px 48px;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  ::selection { background: rgba(47, 139, 255, 0.35); }
+
+  code {
+    font-family: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace;
+    font-size: 0.92em;
+    background: rgba(255, 255, 255, 0.07);
+    padding: 1px 6px;
+    border-radius: 6px;
+    color: #cfe0ff;
+  }
+
+  .hidden { display: none !important; }
+
+  .app { max-width: 880px; margin: 0 auto; }
+
+  /* ── шапка ───────────────────────────────────────────── */
+  .top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    flex-wrap: wrap;
+  }
+
+  .brand { display: flex; align-items: center; gap: 14px; }
+
+  .brand-icon {
+    width: 48px;
+    height: 48px;
+    border-radius: 15px;
+    display: grid;
+    place-items: center;
+    font-size: 25px;
+    line-height: 1;
+    color: #fff;
+    background: linear-gradient(135deg, var(--vk), var(--vk2));
+    box-shadow: 0 10px 28px rgba(47, 139, 255, 0.4);
+    flex-shrink: 0;
+  }
+
+  h1 {
+    margin: 0;
+    font-size: 22px;
+    font-weight: 800;
+    letter-spacing: -0.02em;
+  }
+
+  .subtitle {
+    margin: 3px 0 0;
+    font-size: 13.5px;
+    color: var(--muted);
+  }
+
+  .conn {
+    display: inline-flex;
+    align-items: center;
+    gap: 9px;
+    padding: 8px 14px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.045);
+    border: 1px solid var(--line);
+    font-size: 13px;
+    color: #c3cdea;
+    white-space: nowrap;
+  }
+
+  .conn .dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: #66708f;
+    flex-shrink: 0;
+    transition: background 0.25s, box-shadow 0.25s;
+  }
+
+  .conn[data-state="ok"] .dot {
+    background: var(--ok);
+    box-shadow: 0 0 0 4px rgba(61, 220, 151, 0.16);
+  }
+  .conn[data-state="checking"] .dot {
+    background: var(--warn);
+    box-shadow: 0 0 0 4px rgba(255, 180, 84, 0.16);
+    animation: pulse 1s ease-in-out infinite;
+  }
+  .conn[data-state="err"] .dot {
+    background: var(--err);
+    box-shadow: 0 0 0 4px rgba(255, 93, 115, 0.16);
+  }
+
+  @keyframes pulse {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.35; }
+  }
+
+  /* ── панели ──────────────────────────────────────────── */
+  .panel {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    box-shadow: 0 18px 50px rgba(0, 0, 0, 0.35);
+  }
+
+  /* ── настройки ───────────────────────────────────────── */
+  .settings {
+    display: flex;
+    align-items: flex-end;
+    gap: 14px;
+    flex-wrap: wrap;
+    padding: 16px 18px;
+    margin-top: 22px;
+    border-radius: 18px;
+  }
+
+  .field { display: flex; flex-direction: column; gap: 6px; }
+  .field.grow { flex: 1; min-width: 220px; }
+
+  .field-label {
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.09em;
+    color: var(--muted);
+    font-weight: 700;
+  }
+
+  .input-wrap {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    height: 42px;
+    padding: 0 12px;
+    border-radius: 12px;
+    background: rgba(6, 10, 20, 0.7);
+    border: 1px solid var(--line);
+    transition: border-color 0.2s, box-shadow 0.2s;
+  }
+
+  .input-wrap:focus-within {
+    border-color: rgba(47, 139, 255, 0.7);
+    box-shadow: 0 0 0 3px rgba(47, 139, 255, 0.18);
+  }
+
+  .input-wrap input {
+    flex: 1;
+    min-width: 0;
+    height: 100%;
+    background: none;
+    border: 0;
+    outline: 0;
+    color: var(--text);
+    font: inherit;
+    font-size: 14.5px;
+  }
+
+  .input-wrap input[type="number"] {
+    width: 64px;
+    flex: none;
+    text-align: right;
+    -moz-appearance: textfield;
+    appearance: textfield;
+  }
+  .input-wrap input[type="number"]::-webkit-outer-spin-button,
+  .input-wrap input[type="number"]::-webkit-inner-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
+  }
+
+  .prefix, .suffix { color: var(--dim); font-size: 13.5px; white-space: nowrap; }
+
+  .actions { display: flex; gap: 10px; }
+
+  .btn {
+    height: 42px;
+    padding: 0 18px;
+    border-radius: 12px;
+    border: 1px solid transparent;
+    font: inherit;
+    font-size: 14px;
+    font-weight: 650;
+    color: var(--text);
+    cursor: pointer;
+    white-space: nowrap;
+    transition: transform 0.12s, filter 0.2s, background 0.2s, border-color 0.2s, opacity 0.2s;
+  }
+  .btn:active { transform: translateY(1px); }
+  .btn:disabled { opacity: 0.55; cursor: default; transform: none; }
+
+  .btn.primary {
+    color: #fff;
+    background: linear-gradient(135deg, var(--vk), #6a5cff);
+    box-shadow: 0 8px 24px rgba(47, 139, 255, 0.35);
+  }
+  .btn.primary:hover:not(:disabled) { filter: brightness(1.1); }
+
+  .btn.ghost {
+    background: rgba(255, 255, 255, 0.05);
+    border-color: var(--line);
+  }
+  .btn.ghost:hover:not(:disabled) { background: rgba(255, 255, 255, 0.09); }
+
+  .btn.tiny {
+    height: 30px;
+    padding: 0 12px;
+    font-size: 12.5px;
+    border-radius: 9px;
+  }
+
+  .shake { animation: shake 0.35s; }
+  @keyframes shake {
+    25% { transform: translateX(-4px); }
+    75% { transform: translateX(4px); }
+  }
+
+  /* ── ошибка ──────────────────────────────────────────── */
+  .error {
+    margin-top: 14px;
+    padding: 14px 16px;
+    border-radius: 14px;
+    border: 1px solid rgba(255, 93, 115, 0.35);
+    background: rgba(255, 93, 115, 0.08);
+    color: #ffd7dd;
+  }
+  .error-title { font-weight: 700; font-size: 14px; }
+  .error-text {
+    margin-top: 5px;
+    font-size: 13px;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+    color: #ffc4cd;
+  }
+  .error-hint {
+    margin-top: 9px;
+    font-size: 12.5px;
+    line-height: 1.55;
+    color: #d9a3ab;
+  }
+
+  /* ── сейчас играет ───────────────────────────────────── */
+  .now-playing {
+    position: relative;
+    display: grid;
+    grid-template-columns: 132px minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 22px;
+    margin-top: 16px;
+    padding: 24px;
+    border-radius: 24px;
+    border: 1px solid var(--line);
+    background:
+      linear-gradient(135deg, rgba(47, 139, 255, 0.16), rgba(124, 92, 255, 0.1) 45%, rgba(18, 24, 43, 0.82) 100%);
+    box-shadow: 0 22px 60px rgba(0, 0, 0, 0.4);
+    overflow: hidden;
+  }
+
+  .now-playing::after {
+    content: "";
+    position: absolute;
+    right: -80px;
+    top: -100px;
+    width: 280px;
+    height: 280px;
+    background: radial-gradient(circle, rgba(47, 139, 255, 0.35), transparent 65%);
+    pointer-events: none;
+    opacity: 0.85;
+    transition: opacity 0.4s;
+  }
+  .now-playing:not(.playing)::after { opacity: 0.2; }
+
+  .cover {
+    position: relative;
+    width: 132px;
+    height: 132px;
+    border-radius: 18px;
+    overflow: hidden;
+    display: grid;
+    place-items: center;
+    background: linear-gradient(135deg, #1b2542, #2a2350);
+    box-shadow: 0 14px 34px rgba(0, 0, 0, 0.45);
+    transition: box-shadow 0.35s;
+  }
+  .now-playing.playing .cover {
+    box-shadow: 0 0 0 2px rgba(47, 139, 255, 0.5), 0 14px 34px rgba(0, 0, 0, 0.45);
+  }
+  .cover img {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+  }
+  .cover-fallback {
+    font-size: 48px;
+    line-height: 1;
+    font-weight: 700;
+    background: linear-gradient(135deg, #5aa2ff, #a78bfa);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+    opacity: 0.85;
+    user-select: none;
+  }
+
+  .np-body { min-width: 0; position: relative; z-index: 1; }
+
+  .np-eyebrow {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 8px;
+    font-size: 11px;
+    font-weight: 800;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: #8fb8ff;
+  }
+  .now-playing:not(.playing) .np-eyebrow { color: var(--dim); }
+
+  .eq { display: inline-flex; align-items: flex-end; gap: 3px; height: 12px; }
+  .eq i {
+    width: 3px;
+    height: 100%;
+    border-radius: 2px;
+    background: linear-gradient(180deg, #5aa2ff, #a78bfa);
+    transform-origin: bottom;
+    animation: eq 0.9s ease-in-out infinite;
+  }
+  .eq i:nth-child(1) { animation-delay: -0.2s; }
+  .eq i:nth-child(2) { animation-delay: -0.55s; }
+  .eq i:nth-child(3) { animation-delay: -0.1s; }
+  @keyframes eq {
+    0%, 100% { transform: scaleY(0.35); }
+    50% { transform: scaleY(1); }
+  }
+  .now-playing:not(.playing) .eq { display: none; }
+
+  .np-title {
+    font-size: clamp(22px, 3.4vw, 32px);
+    font-weight: 800;
+    line-height: 1.12;
+    letter-spacing: -0.02em;
+    overflow-wrap: anywhere;
+  }
+  .np-artist {
+    margin-top: 6px;
+    font-size: 16.5px;
+    font-weight: 500;
+    color: #b6c2e2;
+    overflow-wrap: anywhere;
+  }
+  .np-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 12px;
+  }
+  .np-chips:empty { display: none; }
+  .chip {
+    padding: 4px 10px;
+    border-radius: 999px;
+    border: 1px solid var(--line);
+    background: rgba(255, 255, 255, 0.06);
+    color: #c3cdea;
+    font-size: 11.5px;
+    white-space: nowrap;
+  }
+  .chip.accent {
+    background: rgba(47, 139, 255, 0.16);
+    border-color: rgba(47, 139, 255, 0.35);
+    color: #9cc6ff;
+  }
+  .chip.artist {
+    background: rgba(124, 92, 255, 0.16);
+    border-color: rgba(124, 92, 255, 0.4);
+    color: #cfc3ff;
+  }
+  .np-status {
+    margin-top: 12px;
+    font-size: 12.5px;
+    line-height: 1.45;
+    color: var(--muted);
+    overflow-wrap: anywhere;
+  }
+
+  .np-side {
+    position: relative;
+    z-index: 1;
+    text-align: right;
+    align-self: center;
+  }
+  .timer {
+    font-size: 26px;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    font-variant-numeric: tabular-nums;
+  }
+  .timer-label {
+    margin-top: 4px;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+
+  /* ── прогресс проверки ───────────────────────────────── */
+  .progress-wrap {
+    margin-top: 12px;
+    padding: 12px 18px 14px;
+    border-radius: 16px;
+    border: 1px solid var(--line);
+    background: rgba(255, 255, 255, 0.03);
+  }
+  .progress-info {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    margin-bottom: 8px;
+    font-size: 12.5px;
+    color: var(--muted);
+  }
+  .progress {
+    height: 6px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.07);
+    overflow: hidden;
+    position: relative;
+  }
+  .progress-bar {
+    height: 100%;
+    width: 0%;
+    border-radius: 999px;
+    background: linear-gradient(90deg, var(--vk), var(--vk2));
+    transition: width 0.25s linear;
+  }
+  .progress-bar.indeterminate {
+    width: 38% !important;
+    transition: none;
+    animation: indet 1.1s ease-in-out infinite alternate;
+  }
+  @keyframes indet {
+    from { margin-left: 0; }
+    to { margin-left: 62%; }
+  }
+
+  /* ── история ─────────────────────────────────────────── */
+  .history { margin-top: 16px; padding: 18px 20px 10px; }
+  .history-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 8px;
+  }
+  .history-head h2 {
+    margin: 0;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 15px;
+    font-weight: 700;
+  }
+  .count {
+    padding: 2px 9px;
+    border-radius: 999px;
+    border: 1px solid rgba(47, 139, 255, 0.3);
+    background: rgba(47, 139, 255, 0.16);
+    color: #9cc6ff;
+    font-size: 11.5px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .history-list { list-style: none; margin: 0; padding: 0; }
+  .hist-item {
+    display: grid;
+    grid-template-columns: 46px minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 14px;
+    padding: 11px 4px;
+    border-top: 1px solid rgba(255, 255, 255, 0.06);
+  }
+  .hist-item:first-child { border-top: 0; }
+
+  .hist-cover {
+    position: relative;
+    width: 46px;
+    height: 46px;
+    border-radius: 10px;
+    overflow: hidden;
+    display: grid;
+    place-items: center;
+    background: linear-gradient(135deg, #1b2542, #2a2350);
+    color: rgba(255, 255, 255, 0.35);
+    font-size: 19px;
+  }
+  .hist-cover img {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+  }
+
+  .hist-main { min-width: 0; }
+  .hist-title {
+    font-size: 14.5px;
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .hist-artist {
+    margin-top: 2px;
+    font-size: 12.5px;
+    color: var(--muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .hist-side { text-align: right; }
+  .hist-range {
+    font-size: 11.5px;
+    color: var(--dim);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .hist-len {
+    margin-top: 2px;
+    font-size: 13px;
+    font-weight: 600;
+    color: #cdd7f3;
+    font-variant-numeric: tabular-nums;
+  }
+  .hist-item.live .hist-len { color: #8fb8ff; }
+
+  .empty {
+    padding: 20px 10px 26px;
+    text-align: center;
+    font-size: 13.5px;
+    line-height: 1.55;
+    color: var(--dim);
+  }
+
+  /* ── диагностика ─────────────────────────────────────── */
+  .debug { margin-top: 16px; overflow: hidden; }
+  .debug summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 14px 20px;
+    cursor: pointer;
+    list-style: none;
+    font-size: 13.5px;
+    font-weight: 600;
+    color: var(--muted);
+  }
+  .debug summary::-webkit-details-marker { display: none; }
+  .debug summary::after {
+    content: "▾";
+    color: var(--dim);
+    transition: transform 0.2s;
+  }
+  .debug[open] summary::after { transform: rotate(180deg); }
+  .debug-body { padding: 0 20px 18px; }
+  .debug-body p {
+    margin: 0 0 12px;
+    font-size: 13px;
+    line-height: 1.6;
+    color: var(--muted);
+  }
+  .debug-raw {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    font-size: 12.5px;
+    color: var(--muted);
+  }
+  .debug-raw pre {
+    margin: 6px 0 0;
+    padding: 12px 14px;
+    max-height: 260px;
+    overflow: auto;
+    border-radius: 12px;
+    border: 1px solid var(--line);
+    background: rgba(4, 7, 14, 0.75);
+    color: #b9c7ee;
+    font-family: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace;
+    font-size: 12px;
+    line-height: 1.5;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+
+  .foot {
+    margin-top: 22px;
+    text-align: center;
+    font-size: 12px;
+    line-height: 1.55;
+    color: var(--dim);
+  }
+
+  /* ── мобильная версия ────────────────────────────────── */
+  @media (max-width: 640px) {
+    body { padding: 20px 14px 36px; }
+    .now-playing {
+      grid-template-columns: 92px minmax(0, 1fr);
+      gap: 16px;
+      padding: 18px;
+    }
+    .cover { width: 92px; height: 92px; border-radius: 14px; }
+    .cover-fallback { font-size: 34px; }
+    .np-side {
+      grid-column: 1 / -1;
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      text-align: left;
+      padding-top: 12px;
+      border-top: 1px solid var(--line);
+    }
+    .timer { font-size: 20px; }
+    .timer-label { margin-top: 0; }
+    .settings { padding: 14px; }
+    .settings .actions { width: 100%; }
+    .settings .actions .btn { flex: 1; }
+    .hist-item { grid-template-columns: 42px minmax(0, 1fr) auto; gap: 11px; }
+    .hist-cover { width: 42px; height: 42px; }
+    .hist-range { font-size: 11px; }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+
+  <header class="top">
+    <div class="brand">
+      <div class="brand-icon" aria-hidden="true">♪</div>
+      <div>
+        <h1>VK Music Scrobbler</h1>
+        <p class="subtitle" id="subtitle">слушаю статус vk.ru/med0week</p>
+      </div>
+    </div>
+    <div class="conn" id="conn" data-state="idle" title="Источник данных">
+      <span class="dot"></span>
+      <span id="connText">ожидание</span>
+    </div>
+  </header>
+
+  <section class="panel settings" aria-label="Настройки">
+    <label class="field grow">
+      <span class="field-label">Профиль VK</span>
+      <span class="input-wrap">
+        <span class="prefix">vk.ru/</span>
+        <input id="userInput" type="text" value="med0week" spellcheck="false" autocomplete="off" autocapitalize="off">
+      </span>
+    </label>
+    <label class="field">
+      <span class="field-label">Интервал</span>
+      <span class="input-wrap">
+        <input id="intervalInput" type="number" min="3" max="600" step="1" value="15">
+        <span class="suffix">сек</span>
+      </span>
+    </label>
+    <div class="actions">
+      <button id="checkBtn" class="btn primary" type="button">Проверить сейчас</button>
+      <button id="pauseBtn" class="btn ghost" type="button">Пауза</button>
+    </div>
+  </section>
+
+  <div id="errorBox" class="error hidden" role="alert">
+    <div class="error-title">Не удалось получить статус</div>
+    <div class="error-text" id="errorText"></div>
+    <div class="error-hint">
+      Если страница открыта как файл (<code>file://</code>) — запустите <code>start.bat</code> рядом со страницей:
+      локальный прокси обходит CORS и сам откроет её на <code>http://localhost:8787</code>.
+    </div>
+  </div>
+
+  <section class="now-playing" id="nowPlaying" aria-live="polite">
+    <div class="cover">
+      <img id="coverImg" class="hidden" alt="" referrerpolicy="no-referrer">
+      <span class="cover-fallback" aria-hidden="true">♫</span>
+    </div>
+    <div class="np-body">
+      <div class="np-eyebrow">
+        <span class="eq" aria-hidden="true"><i></i><i></i><i></i></span>
+        <span id="eyebrowText">ожидание</span>
+      </div>
+      <div class="np-title" id="npTitle">Тишина</div>
+      <div class="np-artist" id="npArtist">Ожидание первой проверки…</div>
+      <div class="np-chips" id="npChips"></div>
+      <div class="np-status hidden" id="npStatus"></div>
+    </div>
+    <div class="np-side">
+      <div class="timer" id="npTimer">—</div>
+      <div class="timer-label" id="npTimerLabel">ожидание</div>
+    </div>
+  </section>
+
+  <div class="progress-wrap">
+    <div class="progress-info">
+      <span id="progressLabel">ожидание</span>
+      <span id="updatedLabel">ещё не проверялось</span>
+    </div>
+    <div class="progress"><div class="progress-bar" id="progressBar"></div></div>
+  </div>
+
+  <section class="panel history">
+    <div class="history-head">
+      <h2>История прослушиваний <span class="count" id="historyCount">0</span></h2>
+      <button class="btn tiny ghost" id="clearBtn" type="button">Очистить</button>
+    </div>
+    <ol class="history-list" id="historyList"></ol>
+    <div class="empty" id="historyEmpty">
+      Пока ничего не играло. Как только в статусе появится «Исполнитель — Трек», запись появится здесь.
+    </div>
+  </section>
+
+  <details class="panel debug" id="debugPanel">
+    <summary>Диагностика и принцип работы</summary>
+    <div class="debug-body">
+      <p>
+        Страница раз в N секунд запрашивает страницу профиля <code>vk.ru/&lt;ник&gt;</code>.
+        Из неё берётся текст статуса и делится по тире: до тире — исполнитель, после — название трека.
+        Если текст статуса пуст или в нём нет тире, используется привязанный к профилю трек
+        <code>status_audio</code> — тот самый «музыкальный статус» ВК. Исполнители делятся на отдельных
+        по запятой, <code>&amp;</code>, <code>x</code> и <code>feat.</code>.
+        Когда страница работает через локальный сервер, история читается из базы SQLite
+        (<code>data/scrobbles.db</code>), которую в фоне каждые 15 секунд пополняет коллектор сервера;
+        иначе история хранится в localStorage браузера. Новый трек добавляется в историю,
+        повторные проверки того же трека просто продлевают текущую запись.
+      </p>
+      <div class="debug-raw">
+        <div><span>Последняя проверка:</span> <code id="debugTime">—</code></div>
+        <div><span>Источник:</span> <code id="debugVia">—</code></div>
+        <pre id="debugJson">{}</pre>
+      </div>
+    </div>
+  </details>
+
+  <footer class="foot">
+    Страница ходит только за публичной страницей VK. Настройки и история хранятся в вашем браузере (localStorage).
+  </footer>
+
+</div>
+
+<script>
+(() => {
+  'use strict';
+
+  // ─────────────────────────── константы ───────────────────────────
+
+  const LS_SETTINGS = 'vk-scrobbler.settings.v1';
+  const LS_HISTORY = 'vk-scrobbler.history.v1';
+  const HISTORY_LIMIT = 200;
+  const DEFAULT_USER = 'med0week';
+  const DEFAULT_INTERVAL = 15;
+  const MIN_INTERVAL = 3;
+  const MAX_INTERVAL = 600;
+
+  // Публичные CORS-прокси — запасной вариант, если локальный server.js не запущен.
+  const PUBLIC_PROXIES = [
+    {
+      name: 'allorigins',
+      make: (u) => 'https://api.allorigins.win/raw?url=' + encodeURIComponent(u),
+    },
+    {
+      name: 'corsproxy.io',
+      make: (u) => 'https://corsproxy.io/?url=' + encodeURIComponent(u),
+    },
+    {
+      name: 'codetabs',
+      make: (u) => 'https://api.codetabs.com/v1/proxy?quest=' + encodeURIComponent(u),
+    },
+  ];
+
+  // ─────────────────────────── DOM ───────────────────────────
+
+  const $ = (id) => document.getElementById(id);
+  const els = {
+    subtitle: $('subtitle'),
+    conn: $('conn'),
+    connText: $('connText'),
+    userInput: $('userInput'),
+    intervalInput: $('intervalInput'),
+    checkBtn: $('checkBtn'),
+    pauseBtn: $('pauseBtn'),
+    errorBox: $('errorBox'),
+    errorText: $('errorText'),
+    nowPlaying: $('nowPlaying'),
+    coverImg: $('coverImg'),
+    eyebrowText: $('eyebrowText'),
+    npTitle: $('npTitle'),
+    npArtist: $('npArtist'),
+    npChips: $('npChips'),
+    npStatus: $('npStatus'),
+    npTimer: $('npTimer'),
+    npTimerLabel: $('npTimerLabel'),
+    progressBar: $('progressBar'),
+    progressLabel: $('progressLabel'),
+    updatedLabel: $('updatedLabel'),
+    historyList: $('historyList'),
+    historyEmpty: $('historyEmpty'),
+    historyCount: $('historyCount'),
+    clearBtn: $('clearBtn'),
+    debugTime: $('debugTime'),
+    debugVia: $('debugVia'),
+    debugJson: $('debugJson'),
+  };
+
+  // ─────────────────────────── утилиты ───────────────────────────
+
+  function loadJSON(key, fallback) {
+    try {
+      const v = JSON.parse(localStorage.getItem(key));
+      return v === null || v === undefined ? fallback : v;
+    } catch {
+      return fallback;
+    }
+  }
+
+  function saveJSON(key, value) {
+    try {
+      localStorage.setItem(key, JSON.stringify(value));
+    } catch {
+      /* например, приватный режим */
+    }
+  }
+
+  function normalizeUser(input) {
+    let s = String(input === undefined || input === null ? '' : input).trim();
+    if (!s) return null;
+    if (/^https?:\/\//i.test(s)) {
+      try {
+        s = new URL(s).pathname;
+      } catch {
+        /* оставляем как есть */
+      }
+    }
+    s = s.replace(/^@+/, '').replace(/[?#].*$/, '');
+    const parts = s.split('/').filter(Boolean);
+    s = parts.length ? parts[parts.length - 1] : '';
+    return /^[A-Za-z0-9._-]{1,64}$/.test(s) ? s : null;
+  }
+
+  function clampInterval(raw) {
+    const n = parseInt(raw, 10);
+    if (!Number.isFinite(n)) return DEFAULT_INTERVAL;
+    return Math.min(MAX_INTERVAL, Math.max(MIN_INTERVAL, n));
+  }
+
+  const pad = (n) => String(n).padStart(2, '0');
+
+  function fmtClock(ts) {
+    const d = new Date(ts);
+    return pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds());
+  }
+
+  function fmtDur(ms) {
+    const total = Math.max(0, Math.floor(ms / 1000));
+    const h = Math.floor(total / 3600);
+    const m = Math.floor((total % 3600) / 60);
+    const s = total % 60;
+    return h > 0 ? h + ':' + pad(m) + ':' + pad(s) : m + ':' + pad(s);
+  }
+
+  // ─────────────────────────── разбор ответа VK ───────────────────────────
+
+  /** Делит текст статуса по тире: «Исполнитель — Трек». */
+  function parseStatusText(text) {
+    if (!text) return null;
+    const t = String(text).replace(/\s+/g, ' ').trim();
+    if (!t) return null;
+    const separators = [' — ', ' – ', ' - ', '—', '–'];
+    for (const sep of separators) {
+      const i = t.indexOf(sep);
+      if (i > 0) {
+        const artist = t.slice(0, i).trim();
+        const title = t.slice(i + sep.length).trim();
+        if (artist && title) return { artist, title };
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Делит строку исполнителей на отдельных артистов:
+   * запятая, &, x / X / × как отдельный разделитель между именами, feat./ft./featuring.
+   * Дубли (без учёта регистра) убираются, порядок сохраняется.
+   * (Точная копия правила из lib/store.js — держать синхронно.)
+   */
+  const ARTIST_SPLIT_RE = /\s*(?:,|&|×|\s[xX]\s|\b(?:feat(?:uring)?|ft)\.?\s+)\s*/g;
+
+  function splitArtists(raw) {
+    if (raw === null || raw === undefined) return [];
+    const s = String(raw).replace(/\s+/g, ' ').trim();
+    if (!s) return [];
+    const parts = s.split(ARTIST_SPLIT_RE).map((p) => p.trim()).filter(Boolean);
+    const seen = new Set();
+    const out = [];
+    for (const p of parts) {
+      const key = p.toLocaleLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(p);
+    }
+    return out.length ? out : [s];
+  }
+
+  /**
+   * Решает, какой трек сейчас играет.
+   * 1) Текст статуса с тире — как договорились (источник «status»).
+   * 2) Если текста нет/он без тире — музыкальный статус ВК (источник «status_audio»).
+   * 3) Если нет ничего — null (тишина).
+   * В результат добавляется массив artists (разбиение artist по splitArtists).
+   */
+  function decideTrack(data) {
+    if (!data) return null;
+    let base = null;
+    const fromText = parseStatusText(data.status);
+    if (fromText) {
+      const sa = data.statusAudio;
+      base = {
+        artist: fromText.artist,
+        title: fromText.title,
+        cover: sa && sa.cover ? sa.cover : null,
+        duration: sa && Number.isFinite(sa.duration) ? sa.duration : null,
+        source: 'status',
+      };
+    } else if (data.statusAudio && data.statusAudio.artist && data.statusAudio.title) {
+      const sa = data.statusAudio;
+      base = {
+        artist: String(sa.artist),
+        title: String(sa.title),
+        cover: sa.cover || null,
+        duration: Number.isFinite(sa.duration) ? sa.duration : null,
+        source: 'status_audio',
+      };
+    }
+    if (!base) return null;
+    base.artists = splitArtists(base.artist);
+    return base;
+  }
+
+  /** Возвращает подстроку сбалансированного JSON-объекта, начиная с text[start] === '{'. */
+  function sliceBalancedJson(text, start) {
+    if (text[start] !== '{') return null;
+    let depth = 0;
+    let inStr = false;
+    let esc = false;
+    for (let i = start; i < text.length; i++) {
+      const ch = text[i];
+      if (inStr) {
+        if (esc) esc = false;
+        else if (ch === '\\') esc = true;
+        else if (ch === '"') inStr = false;
+      } else if (ch === '"') {
+        inStr = true;
+      } else if (ch === '{') {
+        depth++;
+      } else if (ch === '}') {
+        depth--;
+        if (depth === 0) return text.slice(start, i + 1);
+      }
+    }
+    return null;
+  }
+
+  /** Клиентский аналог parseVkHtml из server.js (нужен для публичных CORS-прокси). */
+  function parseVkHtmlClient(html) {
+    const anchor = html.indexOf('"method":"users.get"');
+    const from = anchor >= 0 ? anchor : 0;
+    const found = anchor >= 0;
+
+    let status = '';
+    const re = /"status":"((?:[^"\\]|\\.)*)"/g;
+    re.lastIndex = from;
+    const m = re.exec(html);
+    if (m) {
+      try {
+        status = JSON.parse('"' + m[1] + '"');
+      } catch {
+        status = m[1];
+      }
+    }
+
+    let statusAudio = null;
+    const saIdx = html.indexOf('"status_audio":{', from);
+    if (saIdx >= 0) {
+      const brace = html.indexOf('{', saIdx);
+      const raw = sliceBalancedJson(html, brace);
+      if (raw) {
+        try {
+          const o = JSON.parse(raw);
+          const thumb = (o.album && o.album.thumb) || null;
+          statusAudio = {
+            artist: typeof o.artist === 'string' ? o.artist : '',
+            title: typeof o.title === 'string' ? o.title : '',
+            duration: Number(o.duration) || null,
+            cover: thumb
+              ? thumb.photo_270 || thumb.photo_135 || thumb.photo_68 || thumb.photo_34 || null
+              : null,
+          };
+        } catch {
+          /* игнорируем */
+        }
+      }
+    }
+
+    return { found, status, statusAudio };
+  }
+
+  function decodeHtmlBytes(buf, contentType) {
+    let charset = '';
+    const m = /charset=["']?([\w-]+)/i.exec(contentType || '');
+    if (m) charset = m[1].toLowerCase();
+    if (!charset) {
+      const head = new TextDecoder('latin1').decode(buf.subarray(0, 4096));
+      const mm = /charset=["']?([\w-]+)/i.exec(head);
+      if (mm) charset = mm[1].toLowerCase();
+    }
+    if (!charset) charset = 'windows-1251';
+    if (charset === 'cp1251' || charset === 'win-1251') charset = 'windows-1251';
+    try {
+      return new TextDecoder(charset).decode(buf);
+    } catch {
+      return new TextDecoder('windows-1251').decode(buf);
+    }
+  }
+
+  // ─────────────────────────── загрузка данных ───────────────────────────
+
+  /** База локального API: пусто, если страница сама отдана сервером; иначе localhost:8787. */
+  function localApiBase() {
+    const isHttp = location.protocol === 'http:' || location.protocol === 'https:';
+    return isHttp ? '' : 'http://localhost:8787';
+  }
+
+  async function fetchWithTimeout(url, ms, options) {
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), ms);
+    try {
+      return await fetch(
+        url,
+        Object.assign({ cache: 'no-store' }, options || {}, { signal: ctrl.signal })
+      );
+    } finally {
+      clearTimeout(t);
+    }
+  }
+
+  async function fetchViaPublicProxy(user) {
+    const target = 'https://vk.ru/' + encodeURIComponent(user);
+    const fails = [];
+    for (const p of PUBLIC_PROXIES) {
+      try {
+        const res = await fetchWithTimeout(p.make(target), 12000);
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const buf = await res.arrayBuffer();
+        const text = decodeHtmlBytes(buf, res.headers.get('content-type') || '');
+        const parsed = parseVkHtmlClient(text);
+        if (!parsed.found) throw new Error('в ответе нет данных профиля VK');
+        return {
+          data: {
+            ok: true,
+            user,
+            sourceUrl: target,
+            status: parsed.status,
+            statusAudio: parsed.statusAudio,
+            fetchedAt: new Date().toISOString(),
+            via: p.name,
+          },
+          via: 'public',
+        };
+      } catch (e) {
+        fails.push(p.name + ': ' + (e && e.message ? e.message : String(e)));
+      }
+    }
+    throw new Error('публичные CORS-прокси не сработали (' + fails.join('; ') + ')');
+  }
+
+  async function fetchStatus(user) {
+    const errors = [];
+
+    // 1. Локальный прокси (server.js) — основной путь.
+    try {
+      const res = await fetchWithTimeout(
+        localApiBase() + '/api/status?user=' + encodeURIComponent(user),
+        22000
+      );
+      let body = null;
+      try {
+        body = await res.json();
+      } catch {
+        /* не JSON */
+      }
+      if (res.ok && body && body.ok) return { data: body, via: 'local' };
+      errors.push('локальный прокси: ' + (body && body.error ? body.error : 'HTTP ' + res.status));
+    } catch (e) {
+      errors.push(
+        'локальный прокси недоступен' + (e && e.name === 'AbortError' ? ' (таймаут)' : '')
+      );
+    }
+
+    // 2. Публичные CORS-прокси — запасной путь.
+    try {
+      return await fetchViaPublicProxy(user);
+    } catch (e) {
+      errors.push(e && e.message ? e.message : String(e));
+    }
+
+    throw new Error(errors.join(' · '));
+  }
+
+  /** История из SQLite (через локальный сервер). При ошибке — null (fallback на localStorage). */
+  async function loadDbHistory() {
+    try {
+      const res = await fetchWithTimeout(
+        localApiBase() + '/api/history?user=' + encodeURIComponent(state.user) + '&limit=100',
+        8000
+      );
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const body = await res.json();
+      if (!body || !body.ok || !Array.isArray(body.scrobbles)) throw new Error('bad payload');
+      state.dbHistory = body.scrobbles.map((r) => ({
+        id: 'db' + r.id,
+        artist: String(r.artistRaw || ''),
+        artists:
+          Array.isArray(r.artists) && r.artists.length
+            ? r.artists.map(String)
+            : splitArtists(r.artistRaw),
+        title: String(r.title || ''),
+        cover: typeof r.cover === 'string' ? r.cover : null,
+        duration: Number.isFinite(r.duration) ? r.duration : null,
+        source: r.source === 'status' ? 'status' : 'status_audio',
+        startedAt: Number(r.startedAt),
+        lastSeenAt: Number(r.lastSeenAt),
+        endedAt: r.endedAt === null || r.endedAt === undefined ? null : Number(r.endedAt),
+      }));
+    } catch {
+      state.dbHistory = null;
+    }
+  }
+
+  // ─────────────────────────── состояние ───────────────────────────
+
+  function makeEntry(track, startedAt, lastSeenAt) {
+    return {
+      id: 's' + startedAt.toString(36) + Math.random().toString(36).slice(2, 6),
+      artist: track.artist,
+      artists:
+        Array.isArray(track.artists) && track.artists.length
+          ? track.artists.slice()
+          : splitArtists(track.artist),
+      title: track.title,
+      cover: track.cover || null,
+      duration: Number.isFinite(track.duration) ? track.duration : null,
+      source: track.source === 'status' ? 'status' : 'status_audio',
+      startedAt,
+      lastSeenAt,
+      endedAt: null,
+    };
+  }
+
+  function loadSettings() {
+    const saved = loadJSON(LS_SETTINGS, {});
+    const out = {
+      user: (saved && normalizeUser(saved.user)) || DEFAULT_USER,
+      interval: clampInterval(saved && saved.interval !== undefined ? saved.interval : DEFAULT_INTERVAL),
+    };
+    try {
+      const qp = new URLSearchParams(location.search);
+      const qUser = qp.get('user');
+      if (qUser) {
+        const n = normalizeUser(qUser);
+        if (n) out.user = n;
+      }
+      const qInt = qp.get('interval');
+      if (qInt) out.interval = clampInterval(qInt);
+    } catch {
+      /* ignore */
+    }
+    return out;
+  }
+
+  function loadHistory() {
+    const raw = loadJSON(LS_HISTORY, []);
+    if (!Array.isArray(raw)) return [];
+    const list = [];
+    for (const e of raw) {
+      if (!e || typeof e.artist !== 'string' || typeof e.title !== 'string') continue;
+      if (!Number.isFinite(e.startedAt)) continue;
+      const lastSeenAt = Number.isFinite(e.lastSeenAt) ? e.lastSeenAt : e.startedAt;
+      const endedAt = Number.isFinite(e.endedAt) ? e.endedAt : null;
+      list.push({
+        id: String(e.id || 's' + e.startedAt),
+        artist: e.artist,
+        artists:
+          Array.isArray(e.artists) && e.artists.length
+            ? e.artists.filter((x) => typeof x === 'string' && x.trim())
+            : splitArtists(e.artist),
+        title: e.title,
+        cover: typeof e.cover === 'string' ? e.cover : null,
+        duration: Number.isFinite(e.duration) ? e.duration : null,
+        source: e.source === 'status' ? 'status' : 'status_audio',
+        startedAt: e.startedAt,
+        lastSeenAt,
+        // Если страница была закрыта, пока трек «играл», закрываем зависшую запись.
+        endedAt: endedAt === null ? Math.max(e.startedAt, lastSeenAt) : endedAt,
+      });
+    }
+    return list.slice(0, HISTORY_LIMIT);
+  }
+
+  const initial = loadSettings();
+  const state = {
+    user: initial.user,
+    interval: initial.interval,
+    running: true,
+    checking: false,
+    current: null, // { key, artist, artists, title, cover, duration, source, since, lastSeenAt, sessionId }
+    history: loadHistory(), // локальная копия (fallback без сервера)
+    dbHistory: null, // история из SQLite, когда отвечает локальный сервер
+    lastCheckAt: null,
+    lastData: null,
+    lastVia: null, // 'local' | 'public'
+    lastFetchError: null,
+    nextCheckAt: null,
+    timer: null,
+  };
+
+  function saveSettings() {
+    saveJSON(LS_SETTINGS, { user: state.user, interval: state.interval });
+  }
+
+  function saveHistory() {
+    saveJSON(LS_HISTORY, state.history);
+  }
+
+  const trackKey = (t) =>
+    String(t.artist || '').toLocaleLowerCase() + '|||' + String(t.title || '').toLocaleLowerCase();
+
+  // ─────────────────────────── логика скробблинга ───────────────────────────
+
+  function closeOpenSession(now) {
+    if (!state.current) return;
+    const entry = state.history.find((e) => e.id === state.current.sessionId);
+    if (entry && entry.endedAt === null) {
+      entry.endedAt = now;
+      saveHistory();
+    }
+    state.current = null;
+  }
+
+  function applyNowPlaying(track) {
+    const now = Date.now();
+    if (track) {
+      const key = trackKey(track);
+      if (state.current && state.current.key === key) {
+        // Тот же трек — просто продлеваем текущую запись.
+        state.current.cover = track.cover || state.current.cover;
+        state.current.duration = track.duration !== null ? track.duration : state.current.duration;
+        state.current.source = track.source;
+        state.current.lastSeenAt = now;
+        const entry = state.history.find((e) => e.id === state.current.sessionId);
+        if (entry) {
+          entry.lastSeenAt = now;
+          if (track.cover) entry.cover = track.cover;
+          saveHistory();
+        }
+        return;
+      }
+      // Новый трек — закрываем предыдущую сессию и открываем новую.
+      closeOpenSession(now);
+      const entry = makeEntry(track, now, now);
+      state.history.unshift(entry);
+      if (state.history.length > HISTORY_LIMIT) state.history.length = HISTORY_LIMIT;
+      state.current = {
+        key,
+        artist: track.artist,
+        artists: entry.artists.slice(),
+        title: track.title,
+        cover: track.cover || null,
+        duration: Number.isFinite(track.duration) ? track.duration : null,
+        source: track.source,
+        since: now,
+        lastSeenAt: now,
+        sessionId: entry.id,
+      };
+      saveHistory();
+    } else {
+      // Тишина: закрываем открытую сессию.
+      closeOpenSession(now);
+    }
+  }
+
+  // ─────────────────────────── проверка ───────────────────────────
+
+  function scheduleNext() {
+    if (state.timer) {
+      clearTimeout(state.timer);
+      state.timer = null;
+    }
+    if (!state.running) {
+      state.nextCheckAt = null;
+      return;
+    }
+    state.nextCheckAt = Date.now() + state.interval * 1000;
+    state.timer = setTimeout(() => runCheck(false), state.interval * 1000);
+  }
+
+  async function runCheck(manual) {
+    if (state.checking) return;
+    if (state.timer) {
+      clearTimeout(state.timer);
+      state.timer = null;
+    }
+    state.checking = true;
+    els.checkBtn.disabled = true;
+    renderConn();
+    renderTicker();
+
+    try {
+      const { data, via } = await fetchStatus(state.user);
+      const now = Date.now();
+      state.lastCheckAt = now;
+      state.lastData = data;
+      state.lastVia = via;
+      state.lastFetchError = null;
+      if (via === 'local') {
+        await loadDbHistory();
+      } else {
+        state.dbHistory = null;
+      }
+      applyNowPlaying(decideTrack(data));
+      renderAll();
+    } catch (err) {
+      state.lastCheckAt = Date.now();
+      state.lastFetchError = err && err.message ? err.message : String(err);
+      renderAll();
+    } finally {
+      state.checking = false;
+      els.checkBtn.disabled = false;
+      scheduleNext();
+      renderConn();
+      renderTicker();
+    }
+  }
+
+  // ─────────────────────────── отрисовка ───────────────────────────
+
+  function makeChip(text, extraClass) {
+    const span = document.createElement('span');
+    span.className = 'chip' + (extraClass ? ' ' + extraClass : '');
+    span.textContent = text;
+    return span;
+  }
+
+  function setCover(url) {
+    const img = els.coverImg;
+    if (url && /^https:\/\//.test(url)) {
+      if (img.dataset.src !== url) {
+        img.dataset.src = url;
+        img.src = url;
+      }
+      img.classList.remove('hidden');
+    } else {
+      img.classList.add('hidden');
+      img.removeAttribute('src');
+      img.dataset.src = '';
+    }
+  }
+
+  els.coverImg.addEventListener('error', () => {
+    els.coverImg.classList.add('hidden');
+  });
+
+  function renderNowPlaying() {
+    const cur = state.current;
+    const data = state.lastData;
+    const rawStatus =
+      data && typeof data.status === 'string' ? data.status.replace(/\s+/g, ' ').trim() : '';
+
+    if (cur) {
+      els.nowPlaying.classList.add('playing');
+      els.eyebrowText.textContent = 'сейчас играет';
+      els.npTitle.textContent = cur.title;
+      els.npArtist.textContent = cur.artist;
+      setCover(cur.cover);
+
+      const chips = [];
+      if (Array.isArray(cur.artists) && cur.artists.length > 1) {
+        for (const name of cur.artists) chips.push(makeChip(name, 'artist'));
+      }
+      chips.push(
+        makeChip(cur.source === 'status' ? 'из текста статуса' : 'status_audio', 'accent')
+      );
+      if (cur.duration) chips.push(makeChip('трек ' + fmtDur(cur.duration * 1000)));
+      if (cur.since) chips.push(makeChip('с ' + fmtClock(cur.since)));
+      els.npChips.replaceChildren(...chips);
+
+      if (rawStatus) {
+        els.npStatus.textContent = 'Текст статуса: «' + rawStatus + '»';
+        els.npStatus.classList.remove('hidden');
+      } else if (cur.source === 'status_audio') {
+        els.npStatus.textContent =
+          'Текст статуса пуст — трек взят из музыкального статуса (status_audio).';
+        els.npStatus.classList.remove('hidden');
+      } else {
+        els.npStatus.textContent = '';
+        els.npStatus.classList.add('hidden');
+      }
+      return;
+    }
+
+    els.nowPlaying.classList.remove('playing');
+    els.eyebrowText.textContent = data ? 'тишина' : 'ожидание';
+    els.npTitle.textContent = 'Тишина';
+    if (state.lastFetchError && !data) {
+      els.npArtist.textContent = 'Нет данных — проверьте подключение';
+    } else if (data) {
+      els.npArtist.textContent = rawStatus
+        ? 'Ничего не играет. В статусе: «' + rawStatus + '»'
+        : 'Статус пуст — ничего не играет';
+    } else {
+      els.npArtist.textContent = 'Ожидание первой проверки…';
+    }
+    setCover(null);
+    els.npChips.replaceChildren();
+    els.npStatus.textContent = '';
+    els.npStatus.classList.add('hidden');
+  }
+
+  /** История для отображения: из SQLite, если сервер её отдал, иначе локальная. */
+  function displayHistory() {
+    return Array.isArray(state.dbHistory) ? state.dbHistory : state.history;
+  }
+
+  function renderHistory() {
+    const items = displayHistory();
+    els.historyList.replaceChildren();
+    for (const e of items) {
+      const li = document.createElement('li');
+      li.className = 'hist-item' + (e.endedAt === null ? ' live' : '');
+
+      const cover = document.createElement('div');
+      cover.className = 'hist-cover';
+      const note = document.createElement('span');
+      note.textContent = '♪';
+      cover.appendChild(note);
+      if (e.cover && /^https:\/\//.test(e.cover)) {
+        const img = document.createElement('img');
+        img.alt = '';
+        img.loading = 'lazy';
+        img.referrerPolicy = 'no-referrer';
+        img.src = e.cover;
+        img.addEventListener('error', () => img.remove());
+        cover.appendChild(img);
+      }
+
+      const main = document.createElement('div');
+      main.className = 'hist-main';
+      const title = document.createElement('div');
+      title.className = 'hist-title';
+      title.textContent = e.title;
+      const artist = document.createElement('div');
+      artist.className = 'hist-artist';
+      artist.textContent =
+        Array.isArray(e.artists) && e.artists.length ? e.artists.join(' · ') : e.artist;
+      artist.title = e.artist;
+      main.append(title, artist);
+
+      const side = document.createElement('div');
+      side.className = 'hist-side';
+      const range = document.createElement('div');
+      range.className = 'hist-range';
+      range.textContent =
+        fmtClock(e.startedAt) + ' — ' + (e.endedAt === null ? 'сейчас' : fmtClock(e.endedAt));
+      const len = document.createElement('div');
+      len.className = 'hist-len';
+      if (e.endedAt === null) {
+        len.dataset.live = e.id;
+        len.textContent = fmtDur(Date.now() - e.startedAt);
+      } else {
+        len.textContent = fmtDur(e.endedAt - e.startedAt);
+      }
+      side.append(range, len);
+
+      li.append(cover, main, side);
+      els.historyList.appendChild(li);
+    }
+    els.historyEmpty.classList.toggle('hidden', items.length > 0);
+    els.historyCount.textContent = String(items.length);
+  }
+
+  function renderConn() {
+    let st = 'idle';
+    let text = 'ожидание';
+    if (state.checking) {
+      st = 'checking';
+      text = 'проверяю…';
+    } else if (state.lastFetchError) {
+      st = 'err';
+      text = state.lastVia ? 'ошибка обновления' : 'нет связи с VK';
+    } else if (state.lastVia === 'local') {
+      st = 'ok';
+      text = 'локальный прокси';
+    } else if (state.lastVia === 'public') {
+      st = 'ok';
+      text = 'публичный CORS-прокси';
+    }
+    els.conn.dataset.state = st;
+    els.connText.textContent = text;
+  }
+
+  function renderError() {
+    if (state.lastFetchError) {
+      els.errorText.textContent = state.lastFetchError;
+      els.errorBox.classList.remove('hidden');
+    } else {
+      els.errorBox.classList.add('hidden');
+      els.errorText.textContent = '';
+    }
+  }
+
+  function renderDebug() {
+    els.debugTime.textContent = state.lastCheckAt ? fmtClock(state.lastCheckAt) : '—';
+    const viaText =
+      state.lastVia === 'local'
+        ? 'локальный прокси (server.js)'
+        : state.lastVia === 'public'
+          ? 'публичный CORS-прокси'
+          : '—';
+    const storageText = Array.isArray(state.dbHistory)
+      ? ` · история: SQLite (${state.dbHistory.length})`
+      : state.lastVia === 'local'
+        ? ' · история: localStorage'
+        : '';
+    els.debugVia.textContent = viaText + (viaText === '—' ? '' : storageText);
+    const payload = state.lastData
+      ? state.lastData
+      : state.lastFetchError
+        ? { ok: false, error: state.lastFetchError }
+        : {};
+    els.debugJson.textContent = JSON.stringify(payload, null, 2);
+  }
+
+  function renderTicker() {
+    const now = Date.now();
+
+    // Таймер текущего трека
+    if (state.current) {
+      els.npTimer.textContent = fmtDur(now - state.current.since);
+      els.npTimerLabel.textContent = 'играет';
+    } else {
+      els.npTimer.textContent = '—';
+      els.npTimerLabel.textContent = state.lastData ? 'тишина' : 'ожидание';
+    }
+
+    // Живые записи в истории
+    const shownHistory = displayHistory();
+    document.querySelectorAll('[data-live]').forEach((node) => {
+      const e = shownHistory.find((x) => x.id === node.dataset.live);
+      if (e) node.textContent = fmtDur(now - e.startedAt);
+    });
+
+    // Прогресс до следующей проверки
+    const bar = els.progressBar;
+    if (!state.running) {
+      bar.classList.remove('indeterminate');
+      bar.style.width = '0%';
+      els.progressLabel.textContent = 'на паузе';
+    } else if (state.checking) {
+      bar.classList.add('indeterminate');
+      els.progressLabel.textContent = 'проверяю статус…';
+    } else if (state.nextCheckAt) {
+      bar.classList.remove('indeterminate');
+      const total = state.interval * 1000;
+      const left = Math.max(0, state.nextCheckAt - now);
+      const pct = Math.min(100, Math.max(0, (1 - left / total) * 100));
+      bar.style.width = pct.toFixed(1) + '%';
+      els.progressLabel.textContent =
+        'следующая проверка через ' + Math.max(0, Math.ceil(left / 1000)) + ' с';
+    } else {
+      bar.classList.remove('indeterminate');
+      bar.style.width = '0%';
+      els.progressLabel.textContent = 'ожидание';
+    }
+
+    els.updatedLabel.textContent = state.lastCheckAt
+      ? 'обновлено в ' + fmtClock(state.lastCheckAt)
+      : 'ещё не проверялось';
+  }
+
+  function renderAll() {
+    renderConn();
+    renderError();
+    renderNowPlaying();
+    renderHistory();
+    renderDebug();
+    renderTicker();
+  }
+
+  // ─────────────────────────── действия пользователя ───────────────────────────
+
+  function flashInput(input) {
+    input.classList.remove('shake');
+    // перезапуск анимации
+    void input.offsetWidth;
+    input.classList.add('shake');
+    setTimeout(() => input.classList.remove('shake'), 400);
+  }
+
+  function onUserChange() {
+    const n = normalizeUser(els.userInput.value);
+    if (!n) {
+      els.userInput.value = state.user;
+      flashInput(els.userInput);
+      return;
+    }
+    els.userInput.value = n;
+    if (n === state.user && state.lastData) {
+      runCheck(true);
+      return;
+    }
+    state.user = n;
+    saveSettings();
+    els.subtitle.textContent = 'слушаю статус vk.ru/' + state.user;
+    // Сбрасываем состояние под новый профиль
+    state.current = null;
+    state.dbHistory = null;
+    state.lastData = null;
+    state.lastVia = null;
+    state.lastFetchError = null;
+    state.lastCheckAt = null;
+    renderAll();
+    runCheck(true);
+  }
+
+  function onIntervalChange() {
+    const v = clampInterval(els.intervalInput.value);
+    els.intervalInput.value = String(v);
+    if (v === state.interval) return;
+    state.interval = v;
+    saveSettings();
+    if (state.running && !state.checking) {
+      scheduleNext();
+    }
+    renderTicker();
+  }
+
+  function togglePause() {
+    state.running = !state.running;
+    els.pauseBtn.textContent = state.running ? 'Пауза' : 'Продолжить';
+    els.pauseBtn.classList.toggle('primary', !state.running);
+    els.pauseBtn.classList.toggle('ghost', state.running);
+    if (state.running) {
+      runCheck(false);
+    } else {
+      if (state.timer) {
+        clearTimeout(state.timer);
+        state.timer = null;
+      }
+      state.nextCheckAt = null;
+      renderConn();
+      renderTicker();
+    }
+  }
+
+  async function clearHistory() {
+    state.history = [];
+    if (state.current) {
+      const entry = makeEntry(state.current, state.current.since, Date.now());
+      state.history.push(entry);
+      state.current.sessionId = entry.id;
+    }
+    saveHistory();
+
+    // Если история показывается из SQLite — очищаем её и на сервере.
+    if (state.lastVia === 'local') {
+      try {
+        const res = await fetchWithTimeout(
+          localApiBase() + '/api/history?user=' + encodeURIComponent(state.user),
+          8000,
+          { method: 'DELETE' }
+        );
+        const body = await res.json().catch(() => null);
+        state.dbHistory = res.ok && body && body.ok ? [] : null;
+      } catch {
+        state.dbHistory = null;
+      }
+    } else {
+      state.dbHistory = null;
+    }
+
+    renderHistory();
+    renderTicker();
+    renderDebug();
+  }
+
+  els.userInput.addEventListener('change', onUserChange);
+  els.intervalInput.addEventListener('change', onIntervalChange);
+  els.checkBtn.addEventListener('click', () => runCheck(true));
+  els.pauseBtn.addEventListener('click', togglePause);
+  els.clearBtn.addEventListener('click', clearHistory);
+
+  // Enter в поле ника — применить сразу
+  els.userInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      els.userInput.blur();
+    }
+  });
+
+  // Если вкладка снова стала видимой, а проверка «просрочена» — проверяем сразу
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible') return;
+    if (!state.running || state.checking) return;
+    if (state.nextCheckAt && Date.now() > state.nextCheckAt + 1000) {
+      runCheck(false);
+    }
+  });
+
+  // ─────────────────────────── старт ───────────────────────────
+
+  els.userInput.value = state.user;
+  els.intervalInput.value = String(state.interval);
+  els.subtitle.textContent = 'слушаю статус vk.ru/' + state.user;
+
+  renderAll();
+  setInterval(renderTicker, 250);
+  runCheck(false);
+})();
+</script>
+</body>
+</html>

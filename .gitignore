@@ -1,0 +1,8 @@
+# SQLite журнальные файлы (данные — в scrobbles.db)
+data/*.db-wal
+data/*.db-shm
+data/*.db-journal
+
+# Временные файлы
+node_modules/
+*.log
