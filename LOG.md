@@ -299,6 +299,52 @@
    сразу после завершения `53001855263` и сам поставит следующий). Коммиты бота в тишине
    не создаются, пока трек не играет (heartbeat раз в 24 ч).
 
+### 31.12.2026 — публичная страница на GitHub Pages (одна ссылка для любого устройства)
+
+1. Запрос: «сделай так, чтобы можно было открыть с любого устройства по одной ссылке и чтобы
+   работало всегда». Решение — статическая страница **https://ojisamurai.github.io/vk-scrobbler/**
+   (GitHub Pages, источник: ветка `main`, папка `/docs`) + JSON-выгрузка из коллектора.
+2. Код:
+   - `lib/store.js`: добавлена `getStats(db, user)` — всего скробблов, суммарное время
+     прослушивания, первый скроббл, число уникальных исполнителей, топ-24 артиста.
+   - `lib/export.js` (новый): `buildWebExport` / `writeWebExport` — пишет
+     `docs/data/status.json` (сейчас играет: id, исполнитель, артисты, название, обложка,
+     время начала; либо `playing: null` — тишина; `generatedAt`, `lastAction`, `totalScrobbles`)
+     и `docs/data/history.json` (последние 300 скробблов + статистика + топ исполнителей).
+     Если папки `docs/` нет (например, в тестах) — ничего не делает.
+   - `collect.js`: пишет JSON в каждом цикле коммита (раз в `commit-every` = 300 с) перед
+     `gitCommitPush` (и в одиночном режиме `runOnce`) — файлы уходят в репозиторий вместе с БД.
+     Из-за `generatedAt` файл `status.json` меняется каждый цикл, поэтому даже в тишине бот
+     коммитит раз в ~5 минут («scrobble: тишина (idle)») — это заодно служит пульсом «страница
+     жива/свежа». Коммит `466c8dc` (17:54:17Z) уже обновил JSON из нового job'а.
+   - `docs/index.html` (новый, ~1000 строк, без внешних зависимостей, адаптив под телефон):
+     «Сейчас играет» (обложка, чипы исполнителей, идёт время), 4 карточки статистики, топ
+     исполнителей с барами и фильтром, история по дням (300 последних, поиск по названию/
+     исполнителю, фильтр по клику на артиста, длительность, Live-бейдж «сейчас» для открытой
+     сессии), автообновление раз в 60 с, ручная кнопка, предупреждение при ошибке/устаревании
+     (>20 мин), безопасный экран (экранирование HTML, только https-URL обложек).
+     Данные берутся параллельно с `raw.githubusercontent.com` (cache-bust `?t=…`) и с
+     относительного `./data/…` на Pages, выбирается файл с большим `generatedAt`.
+     Проверено: raw отдаёт `Access-Control-Allow-Origin: *`, cache-control 300 с, с новым
+     query-параметром — свежие данные (X-Cache: MISS); Pages — cache-control 600 с.
+3. Начальная выгрузка: из последней БД (27 скробблов, 29 исполнителей, ~47,6 мин, топ —
+   Central Cee ×2) сгенерированы `docs/data/*.json`; история/статус скопированы в рабочую
+   папку. Коммит `c1c9dec` (17:52:45Z): страница, экспорт, обновлённые `collect.js`, `store.js`.
+4. GitHub Pages включён через API (`POST /repos/ojisamurai/vk-scrobbler/pages`,
+   `source: {branch: main, path: /docs}`), сборка `built` за ~40 с (коммит `c1c9dec`);
+   `homepage` репозитория выставлен на ссылку Pages. Проверено: страница отдаёт HTTP 200,
+   `<title>VK Music Scrobbler — med0week</title>`, `data/status.json` доступен и с Pages, и с raw.
+5. Цепочка после включения экспорта: старый job `53001855263` (код без экспорта) отменён в
+   17:53Z; стартовал ожидавший `53002380871` (workflow с `ref: main` → взял свежий `main`
+   с экспортом), сразу поставил следующий pending `53012184821`; первый коммит `466c8dc`
+   «scrobble: тишина (idle)» обновил `docs/data/*.json`. На момент записи: `in_progress`
+   `53002380871` (до ~23:24Z), `pending` `53012184821`.
+6. Тесты: `node --check` для `collect.js`, `lib/store.js`, `lib/export.js` и встроенного
+   скрипта `docs/index.html` — OK; временный git-репозиторий с `docs/` и `collect.js --loop`:
+   `docs/data/status.json` и `history.json` создаются и коммитятся/пушатся вместе с БД.
+7. Обновлены README (ссылка на страницу сверху, описание `docs/`, `lib/export.js`, раздела
+   «Страница на GitHub Pages») и этот журнал.
+
 ---
 
 ## Технические факты и решения
@@ -407,6 +453,7 @@ scrobble_artists(scrobble_id FK, artist_id FK, position, PK(scrobble_id, artist_
 ### GitHub-репозиторий и деплой
 
 - Репозиторий: https://github.com/ojisamurai/vk-scrobbler (публичный, SHA-1, ветка `main`).
+- Публичная страница (GitHub Pages, `/docs`): https://ojisamurai.github.io/vk-scrobbler/
 - Старый SHA-256 репозиторий: `ojisamurai/vk-scrobbler-old` (приватный, можно удалить).
 - Workflow: `.github/workflows/collect.yml` — cron `*/5 * * * *` (запасной триггер),
   `workflow_dispatch` (inputs: interval=5, max_minutes=330, stale_sec=45, commit_every=300,
@@ -442,10 +489,15 @@ GAMES\
     LOG.md                     этот журнал
     .gitignore                 исключает WAL/SHM-файлы SQLite и node_modules
     .github\workflows\
-      collect.yml              cron */5 + длинный loop-job (проверка каждые 15 с)
+      collect.yml              cron */5 (запасной) + длинный loop-job с relay (проверка каждые 5 с)
+    docs\
+      index.html               публичная страница для GitHub Pages (та самая ссылка)
+      data\status.json         что играет сейчас (обновляет коллектор при коммите)
+      data\history.json        последние 300 скробблов + статистика
     lib\
       vk.js                    запрос/разбор страницы VK
-      store.js                 SQLite + splitArtists + decideTrack + applyCheck
+      store.js                 SQLite + splitArtists + decideTrack + applyCheck + getStats
+      export.js                экспорт docs/data/*.json для веб-страницы
     data\
       scrobbles.db             база SQLite (создаётся при первом запуске)
 ```
