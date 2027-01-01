@@ -360,6 +360,9 @@ async function runLoop() {
       }
       console.log(
         `[${new Date().toLocaleTimeString('ru-RU')}] #${iteration} ${label} -> ${result.action}` +
+          (result.action === 'pending' && result.checks
+            ? ` (${result.checks}/${store.CONFIRM_CHECKS})`
+            : '') +
           (result.id ? ` #${result.id}` : '') +
           ` (${Date.now() - started} мс)`
       );

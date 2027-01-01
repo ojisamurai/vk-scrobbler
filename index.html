@@ -907,6 +907,21 @@
     return h > 0 ? h + ':' + pad(m) + ':' + pad(s) : m + ':' + pad(s);
   }
 
+  // Длительность трека для истории: из VK; > 10 минут — считаем 3 минуты.
+  const MAX_TRACK_DURATION_SEC = 600;
+  const LONG_TRACK_DURATION_SEC = 180;
+
+  function countedDurMs(e) {
+    const d = Number(e && e.duration);
+    if (Number.isFinite(d) && d > 0) {
+      return (d > MAX_TRACK_DURATION_SEC ? LONG_TRACK_DURATION_SEC : d) * 1000;
+    }
+    const end = e && e.endedAt !== null && e.endedAt !== undefined
+      ? Number(e.endedAt)
+      : Math.max(Number(e && e.lastSeenAt) || 0, Number(e && e.startedAt) || 0);
+    return Math.max(0, end - (Number(e && e.startedAt) || 0));
+  }
+
   // ─────────────────────────── разбор ответа VK ───────────────────────────
 
   /** Делит текст статуса по тире: «Исполнитель — Трек». */
@@ -1521,11 +1536,12 @@
         fmtClock(e.startedAt) + ' — ' + (e.endedAt === null ? 'сейчас' : fmtClock(e.endedAt));
       const len = document.createElement('div');
       len.className = 'hist-len';
-      if (e.endedAt === null) {
+      const hasDeclared = Number.isFinite(Number(e.duration)) && Number(e.duration) > 0;
+      if (e.endedAt === null && !hasDeclared) {
         len.dataset.live = e.id;
         len.textContent = fmtDur(Date.now() - e.startedAt);
       } else {
-        len.textContent = fmtDur(e.endedAt - e.startedAt);
+        len.textContent = fmtDur(countedDurMs(e));
       }
       side.append(range, len);
 

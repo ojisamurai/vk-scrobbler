@@ -601,7 +601,7 @@
     <div class="stat panel">
       <div class="stat-label">Время в музыке</div>
       <div class="stat-value" id="statTime">—</div>
-      <div class="stat-sub">по длительности сессий</div>
+      <div class="stat-sub">по длительности треков</div>
     </div>
     <div class="stat panel">
       <div class="stat-label">Исполнителей</div>
@@ -1303,12 +1303,28 @@ function renderHistory(view) {
   }).join('');
 }
 
+// Длительность для истории и статистики: берём заявленную длительность трека из VK;
+// если она больше 10 минут — считаем 3 минуты; если длительности нет — время сессии.
+const MAX_TRACK_DURATION_SEC = 600;
+const LONG_TRACK_DURATION_SEC = 180;
+
+function countedDurMs(it) {
+  const d = Number(it && it.duration);
+  if (Number.isFinite(d) && d > 0) {
+    return (d > MAX_TRACK_DURATION_SEC ? LONG_TRACK_DURATION_SEC : d) * 1000;
+  }
+  const live = it.endedAt === null || it.endedAt === undefined;
+  const end = live ? Math.max(Number(it.lastSeenAt) || 0, Number(it.startedAt) || 0) : Number(it.endedAt) || 0;
+  return Math.max(0, end - (Number(it.startedAt) || 0));
+}
+
 function rowHtml(it) {
   const cover = safeUrl(it.cover);
   const artists = artistsOf(it);
   const live = it.endedAt === null || it.endedAt === undefined;
-  const end = live ? Math.max(Number(it.lastSeenAt) || 0, Number(it.startedAt) || 0) : Number(it.endedAt) || 0;
-  const durMs = Math.max(0, end - (Number(it.startedAt) || 0));
+  const declared = Number(it.duration);
+  const hasDeclared = Number.isFinite(declared) && declared > 0;
+  const durMs = countedDurMs(it);
   const started = Number(it.startedAt) || 0;
   return '<article class="track' + (live ? ' live' : '') + '">' +
     '<div class="t-cover' + (cover ? '' : ' noimg') + '">' +
@@ -1321,7 +1337,7 @@ function rowHtml(it) {
     '</div>' +
     '<div class="t-side">' +
       '<div class="t-time">' + fmtTime(started) + '</div>' +
-      '<div class="dur"' + (live ? ' data-elapsed-since="' + started + '"' : '') + '>' + fmtElapsed(durMs) + '</div>' +
+      '<div class="dur"' + (live && !hasDeclared ? ' data-elapsed-since="' + started + '"' : '') + '>' + fmtElapsed(durMs) + '</div>' +
     '</div>' +
   '</article>';
 }
