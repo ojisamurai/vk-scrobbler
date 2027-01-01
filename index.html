@@ -907,19 +907,15 @@
     return h > 0 ? h + ':' + pad(m) + ':' + pad(s) : m + ':' + pad(s);
   }
 
-  // Длительность трека для истории: из VK; > 10 минут — считаем 3 минуты.
-  const MAX_TRACK_DURATION_SEC = 600;
-  const LONG_TRACK_DURATION_SEC = 180;
+  // Время прослушивания для истории: реальное время сессии,
+  // но не больше 5 минут на один скроббл.
+  const MAX_LISTEN_MS = 5 * 60 * 1000;
 
   function countedDurMs(e) {
-    const d = Number(e && e.duration);
-    if (Number.isFinite(d) && d > 0) {
-      return (d > MAX_TRACK_DURATION_SEC ? LONG_TRACK_DURATION_SEC : d) * 1000;
-    }
     const end = e && e.endedAt !== null && e.endedAt !== undefined
       ? Number(e.endedAt)
       : Math.max(Number(e && e.lastSeenAt) || 0, Number(e && e.startedAt) || 0);
-    return Math.max(0, end - (Number(e && e.startedAt) || 0));
+    return Math.min(MAX_LISTEN_MS, Math.max(0, end - (Number(e && e.startedAt) || 0)));
   }
 
   // ─────────────────────────── разбор ответа VK ───────────────────────────
@@ -1536,13 +1532,8 @@
         fmtClock(e.startedAt) + ' — ' + (e.endedAt === null ? 'сейчас' : fmtClock(e.endedAt));
       const len = document.createElement('div');
       len.className = 'hist-len';
-      const hasDeclared = Number.isFinite(Number(e.duration)) && Number(e.duration) > 0;
-      if (e.endedAt === null && !hasDeclared) {
-        len.dataset.live = e.id;
-        len.textContent = fmtDur(Date.now() - e.startedAt);
-      } else {
-        len.textContent = fmtDur(countedDurMs(e));
-      }
+      if (e.endedAt === null) len.dataset.live = e.id;
+      len.textContent = fmtDur(countedDurMs(e));
       side.append(range, len);
 
       li.append(cover, main, side);
@@ -1620,7 +1611,7 @@
     const shownHistory = displayHistory();
     document.querySelectorAll('[data-live]').forEach((node) => {
       const e = shownHistory.find((x) => x.id === node.dataset.live);
-      if (e) node.textContent = fmtDur(now - e.startedAt);
+      if (e) node.textContent = fmtDur(Math.min(MAX_LISTEN_MS, Math.max(0, now - e.startedAt)));
     });
 
     // Прогресс до следующей проверки

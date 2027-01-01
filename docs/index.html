@@ -601,7 +601,7 @@
     <div class="stat panel">
       <div class="stat-label">Время в музыке</div>
       <div class="stat-value" id="statTime">—</div>
-      <div class="stat-sub">по длительности треков</div>
+      <div class="stat-sub">по времени прослушивания</div>
     </div>
     <div class="stat panel">
       <div class="stat-label">Исполнителей</div>
@@ -1303,27 +1303,21 @@ function renderHistory(view) {
   }).join('');
 }
 
-// Длительность для истории и статистики: берём заявленную длительность трека из VK;
-// если она больше 10 минут — считаем 3 минуты; если длительности нет — время сессии.
-const MAX_TRACK_DURATION_SEC = 600;
-const LONG_TRACK_DURATION_SEC = 180;
+// Время прослушивания для истории и статистики: реальное время сессии
+// (от первой проверки трека до последней/закрытия), но не больше 5 минут.
+const MAX_LISTEN_MS = 5 * 60 * 1000;
 
 function countedDurMs(it) {
-  const d = Number(it && it.duration);
-  if (Number.isFinite(d) && d > 0) {
-    return (d > MAX_TRACK_DURATION_SEC ? LONG_TRACK_DURATION_SEC : d) * 1000;
-  }
   const live = it.endedAt === null || it.endedAt === undefined;
   const end = live ? Math.max(Number(it.lastSeenAt) || 0, Number(it.startedAt) || 0) : Number(it.endedAt) || 0;
-  return Math.max(0, end - (Number(it.startedAt) || 0));
+  const real = Math.max(0, end - (Number(it.startedAt) || 0));
+  return Math.min(MAX_LISTEN_MS, real);
 }
 
 function rowHtml(it) {
   const cover = safeUrl(it.cover);
   const artists = artistsOf(it);
   const live = it.endedAt === null || it.endedAt === undefined;
-  const declared = Number(it.duration);
-  const hasDeclared = Number.isFinite(declared) && declared > 0;
   const durMs = countedDurMs(it);
   const started = Number(it.startedAt) || 0;
   return '<article class="track' + (live ? ' live' : '') + '">' +
@@ -1337,7 +1331,7 @@ function rowHtml(it) {
     '</div>' +
     '<div class="t-side">' +
       '<div class="t-time">' + fmtTime(started) + '</div>' +
-      '<div class="dur"' + (live && !hasDeclared ? ' data-elapsed-since="' + started + '"' : '') + '>' + fmtElapsed(durMs) + '</div>' +
+      '<div class="dur"' + (live ? ' data-elapsed-since="' + started + '" data-cap-ms="' + MAX_LISTEN_MS + '"' : '') + '>' + fmtElapsed(durMs) + '</div>' +
     '</div>' +
   '</article>';
 }
@@ -1357,7 +1351,9 @@ function tickElapsed() {
   const now = Date.now();
   document.querySelectorAll('[data-elapsed-since]').forEach((el) => {
     const since = Number(el.getAttribute('data-elapsed-since')) || 0;
-    el.textContent = fmtElapsed(Math.max(0, now - since));
+    const capAttr = el.getAttribute('data-cap-ms');
+    const cap = capAttr ? Number(capAttr) : Infinity;
+    el.textContent = fmtElapsed(Math.min(cap, Math.max(0, now - since)));
   });
   tickHeader();
 }
