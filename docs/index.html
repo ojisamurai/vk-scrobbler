@@ -681,6 +681,7 @@ const state = {
   liveRecvAt: 0,
   liveChangedAt: 0,
   liveAt: 0,
+  clockOffset: 0,
   error: null,
   loading: true,
   query: '',
@@ -859,10 +860,10 @@ function liveBucketOf(ts) {
   return ((Math.floor((Number(ts) || 0) / LIVE_BUCKET_MS) % LIVE_RING) + LIVE_RING) % LIVE_RING;
 }
 
-// Оценка «сейчас» по часам сервера: generatedAt + сколько прошло с момента получения.
+// Оценка «сейчас» по часам сервера. У обычных устройств часы синхронизированы
+// (clockOffset = 0); если часы сбиты, offset подбирается при полном переборе кольца.
 function liveEpochNow() {
-  if (!state.live) return Date.now();
-  return (Number(state.live.generatedAt) || 0) + (Date.now() - state.liveRecvAt) + LIVE_PHASE_COMP_MS;
+  return Date.now() + state.clockOffset + LIVE_PHASE_COMP_MS;
 }
 
 function acceptLive(data) {
@@ -895,6 +896,7 @@ function pickNewestLive(results) {
 
 // Поиск актуальных «живых» данных (первый запуск, сбитые часы, сон вкладки):
 // сначала 1–2 ветки по часам устройства, затем (редко) перебор всего кольца.
+// Возвращает { data, synced } или null.
 async function discoverLive() {
   lastDiscoverAt = Date.now();
   const now = Date.now();
@@ -915,14 +917,22 @@ async function discoverLive() {
     if (age < -120000 || age > 45000) continue; // у устройств часы обычно синхронизированы
     if (!best || Number(data.generatedAt) > Number(best.generatedAt)) best = data;
   }
-  if (best) return best;
+  if (best) return { data: best, synced: true };
 
   const all = await Promise.allSettled(
     Array.from({ length: LIVE_RING }, (_, i) =>
       fetchLiveBranch(i).then((data) => ({ idx: i, data }))
     )
   );
-  return pickNewestLive(all);
+  const newest = pickNewestLive(all);
+  return newest ? { data: newest, synced: false } : null;
+}
+
+function useDiscovered(found) {
+  if (!found || !found.data || !(Number(found.data.generatedAt) > 0)) return false;
+  state.clockOffset = found.synced ? 0 : Number(found.data.generatedAt) - Date.now();
+  acceptLive(found.data);
+  return true;
 }
 
 async function loadLive(opts) {
@@ -935,15 +945,16 @@ async function loadLive(opts) {
   let changed = false;
   try {
     if (!state.live) {
-      const data = await discoverLive();
-      if (data && (Number(data.generatedAt) || 0) > 0) {
-        acceptLive(data);
+      const found = await discoverLive();
+      if (useDiscovered(found)) {
         liveFailCount = 0;
         changed = true;
+        // Если нашли данные прошлой корзины — скорее пробуем текущую.
+        scheduleLive(Date.now() - Number(found.data.generatedAt) > 12000 ? 1800 : 4000);
       } else {
         liveFailCount++;
+        scheduleLive(liveFailCount > 2 ? 15000 : 4000);
       }
-      scheduleLive(liveFailCount > 2 ? 15000 : 4000);
     } else {
       const est = liveEpochNow();
       const idx = liveBucketOf(est);
@@ -977,8 +988,8 @@ async function loadLive(opts) {
           // Если свежих данных нет больше минуты — ищем заново (сбой, простой, сбитые часы).
           if (Date.now() - state.liveChangedAt > 60000 && liveFailCount >= 3 && Date.now() - lastDiscoverAt > 20000) {
             const found = await discoverLive();
-            if (found && Number(found.generatedAt) > curGen) {
-              acceptLive(found);
+            if (found && found.data && Number(found.data.generatedAt) > curGen) {
+              useDiscovered(found);
               liveFailCount = 0;
               changed = true;
             }
